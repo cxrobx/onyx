@@ -64,7 +64,9 @@ def validate_png(raw):
         raise Invalid("png")
     if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
         bad()
-    pos, chunks, packed = 8, [], bytearray()
+    pos, packed = 8, bytearray()
+    previous = None
+    saw_idat = False
     palette = None
     while pos < len(raw):
         if pos + 12 > len(raw):
@@ -76,19 +78,22 @@ def validate_png(raw):
         crc = int.from_bytes(raw[pos+8+n:pos+12+n], "big")
         if zlib.crc32(kind + body) & 0xffffffff != crc:
             bad()
-        if kind == b"IHDR" and chunks or kind in (b"IHDR", b"PLTE", b"IEND") and kind in chunks:
+        if (previous is None and kind != b"IHDR"
+                or kind == b"IHDR" and previous is not None
+                or kind == b"PLTE" and palette is not None):
             bad()
         if kind == b"PLTE":
-            if b"IDAT" in chunks or not n or n % 3 or n > 768:
+            if saw_idat or not n or n % 3 or n > 768:
                 bad()
             palette = n // 3
         if kind == b"IDAT":
-            if b"IDAT" in chunks and chunks[-1] != b"IDAT":
+            if saw_idat and previous != b"IDAT":
                 bad()
+            saw_idat = True
             packed.extend(body)
         if not kind[0] & 32 and kind not in (b"IHDR", b"PLTE", b"IDAT", b"IEND"):
             bad()
-        chunks.append(kind)
+        previous = kind
         pos += n + 12
         if kind == b"IHDR":
             if n != 13:
@@ -102,7 +107,7 @@ def validate_png(raw):
             if n or pos != len(raw):
                 bad()
             break
-    if not chunks or chunks[0] != b"IHDR" or chunks[-1] != b"IEND" or b"IDAT" not in chunks:
+    if previous != b"IEND" or not saw_idat:
         bad()
     if color == 3 and (palette is None or palette > 2**depth) or color in (0, 4) and palette is not None:
         bad()
@@ -182,6 +187,8 @@ class SafeTree:
     def __init__(self, root):
         self.handles = []
         self.edges = []
+        self.files = []
+        self.outputs = []
         root = Path(os.path.abspath(root))
         try:
             self.handles.append(os.open("/", os.O_RDONLY | os.O_DIRECTORY))
@@ -222,22 +229,60 @@ class SafeTree:
         self.handles.append(child)
         self.check()
 
-    def write(self, name, body):
+    @staticmethod
+    def identity(info):
+        return info.st_dev, info.st_ino
+
+    def remember(self, parent, name, info):
+        self.outputs.append((parent, name, self.identity(info)))
+
+    def rollback(self):
+        # Pinned parents still reach our files if an ancestor has moved. Never
+        # delete a replacement that no longer has the identity we created.
+        for parent, name, identity in reversed(self.outputs):
+            try:
+                info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                if self.identity(info) == identity:
+                    os.unlink(name, dir_fd=parent)
+            except FileNotFoundError:
+                pass
+        self.outputs.clear()
+
+    def verify_file(self, parent, name, fd, links):
+        leaf = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        opened = os.fstat(fd)
+        if (not stat.S_ISREG(leaf.st_mode) or not stat.S_ISREG(opened.st_mode)
+                or leaf.st_nlink != links or opened.st_nlink != links
+                or self.identity(leaf) != self.identity(opened)):
+            raise OSError("inbox file changed")
+
+    def write(self, name, body, *, retain=False):
         self.check()
         fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=self.fd)
-        with os.fdopen(fd, "wb") as f:
-            if os.fstat(f.fileno()).st_nlink != 1:
-                raise OSError("inbox hard link refused")
-            self.check()
-            f.write(body)
-            f.flush()
-            os.fsync(f.fileno())
-            self.check()
-            leaf = os.stat(name, dir_fd=self.fd, follow_symlinks=False)
-            if leaf.st_nlink != 1 or (leaf.st_dev, leaf.st_ino) != (os.fstat(f.fileno()).st_dev, os.fstat(f.fileno()).st_ino):
-                raise OSError("inbox file changed")
+        self.files.append(fd)
+        self.remember(self.fd, name, os.fstat(fd))
+        try:
+            with os.fdopen(fd, "wb", closefd=False) as f:
+                self.verify_file(self.fd, name, fd, 1)
+                self.check()
+                f.write(body)
+                f.flush()
+                os.fsync(fd)
+                self.check()
+                self.verify_file(self.fd, name, fd, 1)
+        except BaseException:
+            self.rollback()
+            raise
+        finally:
+            if not retain:
+                self.files.remove(fd)
+                os.close(fd)
+        return fd if retain else None
 
     def close(self):
+        for fd in self.files:
+            os.close(fd)
+        self.files = []
         for fd in reversed(self.handles):
             os.close(fd)
         self.handles = []
@@ -250,10 +295,11 @@ class SafeTree:
 
 
 def markdown(obj, local, id):
-    # Numeric entities keep all punctuation, leading whitespace, HTML and vault
-    # extensions literal while leaving words searchable in Markdown and HTML.
+    # Fenced blocks are not inline tokens: the viewer's _bare_urls and vault
+    # extensions skip them. Outsize every backtick run so OCR cannot close it.
     ocr = obj["ocr_text"]
-    literal = "".join(ch if ch.isalnum() or ch in "\n\r" else f"&#{ord(ch)};" for ch in ocr)
+    fence = "`" * max(3, 1 + max((len(m.group()) for m in re.finditer(r"`+", ocr)), default=0))
+    literal = fence + "\n" + ocr + "\n" + fence
     date = f"{local.year:04d}-{local.month:02d}-{local.day:02d} {local.hour:02d}{local.minute:02d}"
     text = (f"---\nonyx_inbox_id: {id}\ncreated_at: {obj['created_at']}\n"
             f"capture_utc_offset_minutes: {obj['capture_utc_offset_minutes']}\n---\n\n# {date}\n\n"
@@ -272,25 +318,35 @@ def file_capture(root, id, validated):
         note_fd = tree.fd
         tree.descend("Attachments")
         tree.descend(id, exclusive=True)  # never appropriate a foreign/partial directory
-        tree.write("page.png", png)
-        tree.write("page.drawing", drawing)
-        # Whole Markdown appears only after its attachments. The private staging
-        # directory is newly owned, not a pre-existing folder that could be linked.
-        tree.write("note.part", md)
-        for n in range(1, 100001):
-            name = date + (f" ({n})" if n > 1 else "") + ".md"
-            tree.check()
-            try:
-                os.link("note.part", name, src_dir_fd=tree.fd, dst_dir_fd=note_fd, follow_symlinks=False)
-            except FileExistsError:
-                info = os.stat(name, dir_fd=note_fd, follow_symlinks=False)
-                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                    raise OSError("inbox linked target refused")
-                continue
-            os.unlink("note.part", dir_fd=tree.fd)
-            tree.check()
-            return
-        raise OSError("inbox minute exhausted")
+        try:
+            tree.write("page.png", png)
+            tree.write("page.drawing", drawing)
+            # Retain the actual staged inode until publication is verified.
+            staged = tree.write("note.part", md, retain=True)
+            for n in range(1, 100001):
+                name = date + (f" ({n})" if n > 1 else "") + ".md"
+                tree.check()
+                tree.verify_file(tree.fd, "note.part", staged, 1)
+                try:
+                    os.link("note.part", name, src_dir_fd=tree.fd, dst_dir_fd=note_fd, follow_symlinks=False)
+                except FileExistsError:
+                    info = os.stat(name, dir_fd=note_fd, follow_symlinks=False)
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                        raise OSError("inbox linked target refused")
+                    continue
+                # Even a substituted source must have its newly published link
+                # removed on failure, without following a symlink to its target.
+                tree.remember(note_fd, name, os.stat(name, dir_fd=note_fd, follow_symlinks=False))
+                tree.verify_file(note_fd, name, staged, 2)
+                tree.verify_file(tree.fd, "note.part", staged, 2)
+                os.unlink("note.part", dir_fd=tree.fd)
+                tree.check()
+                tree.verify_file(note_fd, name, staged, 1)
+                return
+            raise OSError("inbox minute exhausted")
+        except BaseException:
+            tree.rollback()
+            raise
 
 
 class Journal:
@@ -390,7 +446,10 @@ def drain(*, config, store, keys, roots, data_dir, enabled=None):
                 if not digest:
                     digest = hashlib.sha256(f"{entry.size}:{entry.etag}".encode()).hexdigest()
                 if record in journal.state["records"]:
-                    store.delete_inbox(entry.key)  # replay/conflicting blob never files again
+                    try:
+                        store.delete_inbox(entry.key)  # replay/conflicting blob never files again
+                    except (StoreError, OSError):
+                        pass  # keep tombstone; retry deletion next cycle
                     continue
                 if not reason:
                     try:
@@ -408,7 +467,10 @@ def drain(*, config, store, keys, roots, data_dir, enabled=None):
                             continue  # partial/foreign paths require review; never overwrite
                 journal.state["records"][record] = {"sha": digest, "state": "rejected" if reason else "filed", "reason": reason}
                 journal.save()  # attachments → complete md → fsynced journal → remote delete
-                store.delete_inbox(entry.key)
+                try:
+                    store.delete_inbox(entry.key)
+                except (StoreError, OSError):
+                    pass  # one undeletable entry must not starve the rest
             cursor = following
             journal.state["cursors"][namespace] = cursor
             journal.save()

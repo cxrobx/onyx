@@ -328,8 +328,14 @@ def cmd_inbox_provision(args, secrets, data_dir):
     if not token:
         raise MirrorNotConfigured("upload_token is missing; run inbox-setup")
     validate(keychain.UPLOAD_TOKEN, token)
+    # Wrangler 4.156.0: src/logger.ts (WRANGLER_LOG / WRANGLER_WRITE_LOGS),
+    # src/utils/log-file.ts (WRANGLER_LOG_PATH), workers-utils environment-variables/misc-variables.ts
+    # (WRANGLER_LOG_SANITIZE). A quiet console alone does not disable disk logs.
+    child_env = {k: v for k, v in os.environ.items()
+                 if k not in {"WRANGLER_LOG_PATH", "DEBUG", "NODE_DEBUG", "NODE_OPTIONS"}}
+    child_env.update(WRANGLER_LOG="none", WRANGLER_LOG_SANITIZE="true", WRANGLER_WRITE_LOGS="false")
     done = subprocess.run(["wrangler", "secret", "put", "UPLOAD_TOKEN"],
-                          input=token + "\n", text=True, capture_output=True)
+                          input=token + "\n", text=True, capture_output=True, env=child_env)
     if done.returncode:
         raise MirrorError("upload secret provisioning failed")
     _say("Provisioned UPLOAD_TOKEN.")

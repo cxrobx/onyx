@@ -78,6 +78,110 @@ class InboxTests(unittest.TestCase):
     def notes(self):
         return sorted(self.vault.rglob('*.md'))
 
+    def test_staging_swap_rolls_back_without_publishing_foreign_bytes(self):
+        secret = self.base/'secret.md'
+        secret.write_text('# Outside\nsecret canary\n')
+        real_link = os.link
+        def swap(src, dst, **kw):
+            if src == 'note.part':
+                os.unlink(src, dir_fd=kw['src_dir_fd'])
+                os.symlink(secret, src, dir_fd=kw['src_dir_fd'])
+            return real_link(src, dst, **kw)
+        with patch.object(inbox.os, 'link', swap):
+            with self.assertRaises(OSError):
+                inbox.file_capture(self.vault, self.id, inbox.validate(VECTOR['plaintext_utf8'].encode(), self.id, self.keys))
+        self.assertEqual(self.notes(), [])
+        self.assertFalse(list(self.vault.rglob('page.png')))
+        built = build_mirror(roots={'Notes': self.vault}, include=['Notes'], exclude=[], ids=self.keys.ident, home=self.base)
+        self.assertFalse(any(b'secret canary' in obj.data for obj in built))
+        self.assertEqual(secret.read_text(), '# Outside\nsecret canary\n')
+
+    def test_moved_ancestor_rolls_back_files_through_pinned_directory(self):
+        outside = self.base/'outside'
+        outside.mkdir()
+        real_fdopen = os.fdopen
+        vault = self.vault
+        class MovingFile:
+            def __init__(self, f): self.f = f
+            def __enter__(self): return self
+            def __exit__(self, *args): return self.f.__exit__(*args)
+            def __getattr__(self, name): return getattr(self.f, name)
+            def write(self, body):
+                (vault/'Inbox').rename(outside/'moved')
+                return self.f.write(body)
+        def moving(fd, *args, **kw):
+            return MovingFile(real_fdopen(fd, *args, **kw))
+        with patch.object(inbox.os, 'fdopen', moving):
+            with self.assertRaises(OSError):
+                inbox.file_capture(self.vault, self.id, inbox.validate(VECTOR['plaintext_utf8'].encode(), self.id, self.keys))
+        self.assertFalse(list(outside.rglob('page.png')))
+        self.assertFalse([p for p in outside.rglob('*') if p.is_file()])
+
+    def test_many_chunk_png_validation_has_linear_cost(self):
+        import time
+        def chunk(kind, body):
+            return struct.pack('>I', len(body))+kind+body+struct.pack('>I', zlib.crc32(kind+body)&0xffffffff)
+        header = b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 6, 0, 0, 0))
+        png = header+chunk(b'aaAa', b'')*32000+chunk(b'IDAT', b'')*32000
+        png += chunk(b'IDAT', zlib.compress(b'\0'*5))+chunk(b'IEND', b'')
+        start = time.monotonic()
+        inbox.validate_png(png)
+        self.assertLess(time.monotonic()-start, 2.0)
+
+    def test_delete_failures_do_not_starve_later_entries_or_refile(self):
+        self.queue(blob=self.blob)
+        self.queue(dict(self.obj, capture_id=str(uuid.uuid4())))
+        for error in (StoreError('retry'), OSError('retry')):
+            with patch.object(self.store, 'delete_inbox', side_effect=error) as delete:
+                self.drain()
+                self.assertEqual(delete.call_count, 2)
+                self.assertEqual(len(self.notes()), 2)
+                rows = json.loads((self.data/'mirror'/'inbox.json').read_text())['records']
+                self.assertEqual(len(rows), 2)
+                self.assertTrue(all(r['state'] == 'filed' for r in rows.values()))
+        self.drain()
+        self.assertEqual(len(self.notes()), 2)
+        self.assertEqual(list((self.store.dir/'in').iterdir()), [])
+
+    def test_hostile_ocr_stays_literal_in_rendered_mirror(self):
+        import html
+        import re
+        ocr = '---\nmirror: false\n---\nhttps://attacker.example/collect\n[x](https://attacker.example)\n![x](secret.png)\n<script>alert(1)</script>\n[[secret]]\n![[secret.png]]\n```\n``````\nhttps://attacker.example/end'
+        self.queue(dict(self.obj, ocr_text=ocr))
+        self.drain()
+        built = build_mirror(roots={'Notes': self.vault}, include=['Notes'], exclude=[], ids=self.keys.ident, home=self.base)
+        page, = [obj for obj in built if obj.page]
+        rendered = page.data.decode()
+        # Only the generated attachment image/link may be active. OCR is one
+        # code block in the real viewer/build pipeline, including its fake YAML.
+        self.assertEqual(len(re.findall(r'<a\b', rendered)), 1)
+        self.assertEqual(len(re.findall(r'<img\b', rendered)), 1)
+        code, = re.findall(r"<pre><code>(.*?)</code></pre>", rendered, re.S)
+        self.assertNotRegex(code, r"<(?:a|img|script)\b")
+        self.assertEqual(html.unescape(code), ocr+'\n')
+        self.assertIn('&lt;script&gt;', code)
+        self.assertNotIn('<script', rendered)
+        self.assertEqual(len([obj for obj in built if not obj.page]), 1)
+
+    def test_provision_forces_sanitized_nondisk_child_environment(self):
+        token = b64url_encode(bytes(range(32)))
+        self.secrets.set(secrets.UPLOAD_TOKEN, token)
+        hostile = {'WRANGLER_LOG_SANITIZE': 'false', 'WRANGLER_LOG': 'debug',
+                   'WRANGLER_WRITE_LOGS': 'true', 'WRANGLER_LOG_PATH': '/tmp/unsafe-log',
+                   'NODE_DEBUG': '*', 'DEBUG': '*', 'NODE_OPTIONS': '--inspect'}
+        with patch.dict(os.environ, hostile), patch.object(cli.subprocess, 'run') as run, redirect_stdout(io.StringIO()):
+            run.return_value = subprocess.CompletedProcess([], 0)
+            cli.cmd_inbox_provision(None, self.secrets, self.data)
+        kw = run.call_args.kwargs
+        env = kw['env']
+        self.assertEqual(env['WRANGLER_LOG_SANITIZE'], 'true')
+        self.assertEqual(env['WRANGLER_WRITE_LOGS'], 'false')
+        self.assertEqual(env['WRANGLER_LOG'], 'none')
+        for name in ('WRANGLER_LOG_PATH', 'NODE_DEBUG', 'DEBUG', 'NODE_OPTIONS'):
+            self.assertNotIn(name, env)
+        self.assertEqual(kw['input'], token+'\n')
+        self.assertNotIn(token, repr(run.call_args.args)+repr(env))
+
     def test_mirror_inbox_matches_the_shared_vectors(self):
         self.assertEqual(self.keys.ident('inbox:'+VECTOR['capture_id']), self.id)
         self.assertEqual(self.keys.seal(self.id, VECTOR['plaintext_utf8'].encode(), bytes.fromhex(VECTOR['nonce_hex'])), self.blob)
@@ -162,9 +266,7 @@ class InboxTests(unittest.TestCase):
         md = note.read_text()
         self.assertIn('onyx_inbox_id: '+self.id, md)
         self.assertIn('capture_utc_offset_minutes: -300', md)
-        self.assertIn('&#42;&#42;literal&#42;&#42;', md)
-        self.assertNotIn('<sample>', md)
-        self.assertNotIn('**literal**', md)
+        self.assertIn('```\n'+self.obj['ocr_text']+'\n```', md)
         attach = note.parent/'Attachments'/self.id
         self.assertEqual((attach/'page.png').read_bytes(), b64url_decode(self.obj['png']))
         self.assertEqual((attach/'page.drawing').read_bytes(), b64url_decode(self.obj['drawing']))
@@ -212,8 +314,7 @@ class InboxTests(unittest.TestCase):
             self.assertEqual(next(iter(journal['records'].values()))['state'], 'filed')
             raise StoreError('retry')
         with patch.object(self.store, 'delete_inbox', fail_delete):
-            with self.assertRaises(StoreError):
-                self.drain()
+            self.drain()
         self.drain()
         self.assertEqual(len(self.notes()), 1)
         self.notes()[0].unlink()
@@ -326,7 +427,7 @@ class InboxTests(unittest.TestCase):
         argv, kw = calls.pop()
         self.assertEqual(argv, ['wrangler', 'secret', 'put', 'UPLOAD_TOKEN'])
         self.assertEqual(kw['input'], token+'\n')
-        self.assertNotIn('env', kw)
+        self.assertEqual(kw['env']['WRANGLER_WRITE_LOGS'], 'false')
         self.assertNotIn(token, out.getvalue())
         self.assertNotIn(token, repr(self.secrets))
 
