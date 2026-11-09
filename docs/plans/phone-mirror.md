@@ -315,3 +315,522 @@ Once built, these join the Invariants section of `AGENTS.md`.
 - Still open: which folders go in the include list. Client folders are the ones
   to decide on deliberately; encryption makes including them safe, but it's
   still a copy on a phone. This lives only in `mirror.toml`, never in the repo.
+
+## Inbox v1
+
+Status: specification, not built. One handwritten page saved on the phone becomes
+one new Markdown note on the Mac. This is the first phone → Mac path. It is an
+append-only inbox, not a second editor or a sync protocol.
+
+**Contract change.** For this feature, replace the opening sentence “The phone
+never writes back, so there is nothing to merge” with “The phone never edits an
+existing Mac note. It may submit a new handwritten page to a separate encrypted
+inbox, which the Mac files as a new note; there is still nothing to merge.” The
+Mac's vault remains authoritative. The Library's local recents and removals still
+never write back. This section is the narrow amendment to Shape, gate 7 and
+Storage and fetch: the existing read token remains read-only; a different token
+allows only the new inbox PUT. No existing read, publication, filesystem or model
+capability becomes a write capability.
+
+Citations below are to the current checkout, before implementation. Phone paths
+are relative to `/Users/cx/Projects/xcode/onyx-mirror`; other paths are relative to
+this repo. Requirements described as new are not claims that the code already
+implements them.
+
+**Opt-in and gates.** Add a non-secret `inbox = true` switch in `mirror.toml`,
+absent or false by default. It enables import into the primary notes vault only,
+not Artifacts or another notes vault. The destination comes from the Mac's
+`vault_root`, mapped to Notes by `src/onyx/mirror/service.py:49–51`; the phone
+cannot choose it. No configured, existing primary vault means no import and no
+acknowledgement or deletion. The switch must survive config rendering and stop;
+the current config has only `chats` as its extra switch
+(`src/onyx/mirror/config.py:25–33`, `:96–117`).
+
+Every existing gate still holds, with these explicit additions:
+
+- Gate 1: the real entry point's `AppConfig.mirror`, an enabled, valid config and
+  a non-empty include remain prerequisites for any inbox task, network or state.
+  These checks exist at `src/onyx/app.py:418–426`,
+  `src/onyx/mirror/service.py:182–188` and `src/onyx/mirror/config.py:73–87`.
+  Inbox additionally requires its own switch; setup or pairing does not enable it.
+- Gate 2: crypto stays lazy and opt-in (`src/onyx/mirror/crypto.py:54–59`). No
+  new importer dependency is loaded by a normal, mirror-disabled install.
+- Gate 3: importing does not add an include. Read-back requires the vault index,
+  include, exclude, dot-folder and frontmatter checks, unchanged. Enabling inbox
+  explicitly authorizes creation only in `Inbox/Handwritten` within Notes.
+- Gate 4: publication still collects only referenced, allowed assets under home;
+  import never walks or uploads the attachment directory wholesale.
+- Gate 5: the new upload token has the same Keychain-only local custody as the
+  other credentials; the Worker has its secret binding. No secrets in settings,
+  diagnostics, config, reports, logs, argv or tracked files.
+- Gate 6: PNG, OCR, drawing, timestamps and metadata leave the phone encrypted.
+  New object names are HMACs, never note titles or dates. The Worker sees sizes,
+  request times and opaque ids, as it already sees for publication.
+- Gate 7: only authenticated GET/HEAD of `o/` and upload-token PUT of `in/` exist.
+  There is no inbox GET, HEAD, list, delete, CORS or public bucket access. The
+  read token gains no permission. Everything outside these two capabilities is
+  an empty, no-store 404 before touching storage.
+- Gate 8: only synthetic credentials, hosts, keys and handwritten samples in
+  tests. Deployment identifiers and secret values remain untracked.
+- Gate 9: stop disables both directions at the next cycle, matching today's
+  config reload (`src/onyx/mirror/service.py:155–159`). A cycle rechecks the
+  switches before starting each import; an already-started durable commit may
+  finish. Stop does not revoke Worker uploads: revoke the upload secret to stop
+  those. Wipe must now delete both `o/` and `in/`, including malformed keys,
+  under the same process lock; it must not delete filed notes or replay records.
+  Today's wipe only lists the `o/` store (`src/onyx/mirror/cli.py:253–264` and
+  `src/onyx/mirror/store.py:193–212`), despite the plan's “every object” wording.
+  Key rotation stops old ciphertext opening under the new key; it cannot erase
+  keys or plaintext already obtained by a stolen phone. Read-token revocation
+  prevents future downloads, not offline reading of its existing copy.
+
+The AGENTS.md invariants also remain: this is a separate user-authorized create
+path, with no model write tool, no change to source-edit capabilities or origin
+checks, no broader `/_fs` access, no remote script execution and no write through
+a linked folder. Implementation must update the old read-only wording in its
+comments and invariant descriptions to this precise exception, not remove tests.
+
+**Phone capture and wire envelope.** A new Handwritten page presents a
+`PKCanvasView` and tool picker, with finger drawing on iPhone. It does not require
+an Apple Pencil. One fixed portrait page, white background, black ink initially;
+the picker can change ink and eraser. Save snapshots the drawing, renders a PNG
+at no more than 2048 × 3072 pixels, and runs Vision text recognition locally on
+that image. No OCR service or model request. Empty recognition is a valid empty
+string. Recognition failure offers Retry or Save without text, never silently
+loses the ink. Save is disabled while that snapshot is being committed; later
+changes become a new save, never a revision of an uploaded object.
+
+The new plaintext is uncompressed UTF-8 JSON, with an inbox schema version of 1,
+kind `handwritten`, a random UUID in canonical lowercase form as `capture_id`,
+`created_at` in UTC RFC 3339 to seconds, the integer capture-time UTC offset in
+minutes, `ocr_text`, and unpadded base64url `png` and `drawing` fields. `drawing`
+is the exact `PKDrawing.dataRepresentation()` of the snapshot. There are no
+client filenames, vault paths, titles, URLs or arbitrary metadata in v1; reject
+unknown fields, duplicate JSON keys and wrong types. Timestamp is captured at
+Save, not retry. The offset is between −840 and +840; the date must be a real
+year 0001–9999 date. A badly set clock is not a reason to discard the note.
+
+The object id is the existing HMAC function applied to the new name
+`inbox:` followed by `capture_id`. The Mac recomputes it after decryption and
+requires equality with the URL id. This separates ids from page, asset, index
+and library names without changing derivation. Seal with the existing master
+key's `K_enc`, a fresh random 12-byte nonce, and the 64 ASCII id bytes as AAD;
+bytes are nonce, ciphertext, 16-byte tag, exactly Wire format v1
+(`src/onyx/mirror/crypto.py:70–105`; phone
+`OnyxMirror/Core/MirrorCrypto.swift:16–49`). This adds a name and a distinct
+payload schema; it changes neither the existing index version, HKDF salt,
+cryptographic layout nor pairing prefix. Inbox JSON is not DEFLATEd, so it has
+no inflation bomb. Promote the phone's existing seal operation out of DEBUG;
+it is currently unavailable in a release build (`MirrorCrypto.swift:44–51`).
+
+Require PNG ≤4 MiB, drawing ≤1 MiB, OCR ≤64 KiB UTF-8, PNG dimensions each
+positive and no more than 3072 with at most 8 million pixels. The Mac checks the
+PNG signature, structural validity, dimensions and bounded decoded pixel count;
+no executing or launching an image/drawing helper. Drawing is opaque bounded
+binary on the Mac, not a trusted or executable document. Total plaintext ≤7 MiB;
+sealed body ≤8 MiB (8,388,608 bytes), at least 28 bytes. Five MiB of binary becomes
+about 6.67 MiB in base64, leaving room for OCR and fields; the cap comfortably
+fits one page without accepting arbitrary large documents. Exceeding any phone
+limit leaves the canvas available and explains that Save did not queue it.
+
+Commit the sealed bytes atomically to a separate protected outbox before showing
+“Queued”. It is outside the downloaded `o/` store, whose sync sweeps dropped ids
+(`OnyxMirror/Core/SyncEngine.swift:138–150`). Drafts, saved snapshots and OCR
+also persist only as encrypted blobs, never plaintext PNG/JSON/drawing or temp
+files. Use complete file protection and exclusion from backup, as the phone's
+CLAUDE.md requires. Limit the outbox to 64 entries and 256 MiB, refusing further
+saves without dropping anything. Keep id, bytes and key-generation association
+stable across crashes and retries: never reseal the same submission on retry.
+
+A separate upload client uses HTTPS, an ephemeral no-cookie/no-cache session and
+refuses redirects, following the existing read client's protections
+(`OnyxMirror/Core/MirrorClient.swift:38–49`, `:76–83`). It uses only the upload
+token on PUT. Retry on launch, foreground, connectivity recovery and explicit
+Retry, with exponential backoff and jitter from 5 seconds to 5 minutes. No
+promise of iOS background execution. Network errors, 429 and 5xx retain the item;
+404 pauses retries and offers re-pairing, without distinguishing a missing route
+from revocation. 400, 409, 413 and 415 keep a visible failed item for review;
+they do not generate a fresh id automatically. Successful 201 or 204 means
+“Uploaded; waiting for Mac”, not “Filed”. Retain the encrypted local submission
+until read-back confirms its id, or the user explicitly discards it. Unpairing
+warns about unsent pages, then removes credentials and all outbox/draft blobs;
+launching unpaired sweeps leftovers. A changed master key never silently resends
+old-key blobs or relabels them as new captures.
+
+**Worker admission.** Add exactly `PUT /in/<64 lowercase hex>` with
+`Authorization: Bearer <upload token>`. Store opaque bytes at `in/<id>` with
+content type `application/octet-stream`. Require that request content type;
+reject content encoding other than absent/identity. Missing, empty or non-string
+`UPLOAD_TOKEN` disables uploads only. If its trimmed value equals `READ_TOKEN`,
+disable uploads rather than accidentally granting the reader writes. Apply the
+existing hash-both-values and full-length XOR comparison to this token too
+(`integrations/mirror-worker/src/index.js:20–32`). Authenticate route and method
+before reading the body or contacting storage; the read-token PUT, upload-token
+GET/HEAD, any inbox read/list, other methods and malformed paths all get 404.
+Existing GET/HEAD, ETag, no-store and no-CORS behaviour stays unchanged
+(`integrations/mirror-worker/src/index.js:50–114`).
+
+For an authenticated, well-formed upload: 415 for wrong content type or encoding,
+400 for a body shorter than 28 bytes or invalid length header, 413 above 8 MiB,
+201 for first durable creation, 204 for an identical retry, 409 for different
+bytes at an occupied id, 429 with Retry-After for capacity/rate refusal, 500 for
+storage/admission failure. All responses have empty bodies, no-store and no CORS;
+no response echoes token, metadata or stored content. Enforce the size while
+streaming, not just Content-Length; abort after cap plus one, including a missing
+or dishonest length. No partial R2 object survives a rejected upload.
+
+First bytes win. Atomic create-if-absent and comparison of bounded stored
+ciphertext make concurrent retries safe; never implement this as an unguarded
+GET then PUT. Identical retry must not refresh retention age. A different body
+cannot replace an accepted page, even with the upload token. An authenticated
+caller can learn occupied/not-occupied for a guessed id through these statuses,
+not its contents; ids have no listing or predictable date namespace.
+
+A size cap alone does not bound R2. Require one internal Durable Object admission
+coordinator per inbox, not an in-memory Worker counter: serialize all creations,
+rate checks and conflict checks through it, with no public coordinator endpoint.
+Before accepting a new id, enforce at most 64 outstanding objects, 256 MiB of
+`in/` ciphertext and 60 new ids per rolling hour. Keep rate state durable across
+restarts; identical retries do not spend another slot. Reconcile occupancy against
+R2 under serialized admission, with bounded listing (stop at 65), so direct Mac
+deletions free capacity and crash leftovers cannot cause quota undercounting.
+Count malformed inbox objects too. Fail closed on uncertain quota or conflicting
+state. A lifecycle rule expires `in/` after 30 days as a final bound on abandoned
+uploads; never apply it to `o/`. Show this retention limit beside pending uploads.
+The phone's retained encrypted copy allows an explicit re-upload of the same id
+and bytes after expiration. Reconcile expiry/deletion before admitting more;
+test crashes between reservation, R2 commit and response. These are new required
+deployment pieces, not capabilities present in today's Worker.
+
+**Mac import and durable filing.** Run a bounded inbox drain inside the existing
+publisher cycle, after its config check and before building the outgoing mirror.
+It shares the publisher/wipe process lock (currently
+`src/onyx/mirror/publish.py:65–74`); refactor lock ownership rather than recursively
+acquiring it. Import and publication have separate error handling, so an inbox
+failure does not prevent outbound publishing. The current cycle just invokes
+publish and catches one cycle's errors (`src/onyx/mirror/service.py:155–179`).
+
+Use the existing Mac Keychain R2 credentials and SigV4 transport directly, not
+the phone's Worker token. The Mac already builds `R2Store.from_secrets` in the
+cycle, and the store signs S3 requests and lists with GET
+(`src/onyx/mirror/service.py:163–165`; `src/onyx/mirror/store.py:145–176`,
+`:193–212`). The diagram's “write-only R2 key” is misleading: listing already
+requires read/list access. Reuse the bucket-scoped credential if it permits
+object GET; otherwise explicitly provision that permission on the Mac alone.
+The repo cannot establish the deployed credential's permissions. Add separate,
+fixed-prefix inbox list, bounded get and delete operations. Today's Store has no
+object get and hardcodes `o/` (`src/onyx/mirror/store.py:25–42`, `:185–212`);
+do not turn it into an arbitrary-key or arbitrary-path API. Existing `o/`
+listing, publication cleanup and phone downloads must never sweep `in/`.
+
+List with pagination, persisting a cursor for fairness. Process at most 16
+objects or 64 MiB fetched per cycle, checking size before and during GET. One
+object at a time, no unbounded list, read, JSON parse or decoded image allocation.
+Authenticate with the URL id as AAD, validate the entire schema and all the
+limits above, decode base64 strictly and recompute the HMAC id before writing
+any vault file. Ignore no invalid field. A valid encrypted payload proves the
+sender had the shared mirror key, not which phone or person wrote it.
+
+File in `<notes vault>/Inbox/Handwritten/YYYY-MM-DD HHmm.md`, using capture time
+plus its captured UTC offset, not the Mac's timezone on delivery. A taken minute
+gets `YYYY-MM-DD HHmm (2).md`, then `(3)`, and so on. Reserve names exclusively;
+never replace an existing file, even if it has apparently matching metadata.
+Create attachments in `<notes vault>/Inbox/Handwritten/Attachments/<id>/`, named
+`page.png` and `page.drawing`. A pre-existing foreign directory is a conflict,
+not a place to reuse or overwrite. No phone field participates in a filesystem
+path except the verified hex id and the strictly parsed/formatted timestamp.
+
+The Markdown contains generated frontmatter `onyx_inbox_id`, `created_at` and
+`capture_utc_offset_minutes`, a date heading, a standard Markdown image reference
+to `Attachments/<id>/page.png`, a standard link labelled Original drawing to
+`Attachments/<id>/page.drawing`, then an OCR heading and recognized text. Escape
+OCR as literal Markdown text, preserving line breaks; it must not introduce
+frontmatter, links, images, HTML, scripts, includes or filesystem references.
+Empty OCR gets a fixed “No text recognized.” line. This preserves searchable
+text without treating an authenticated but hostile sender as Markdown authority.
+All metadata is generated from validated typed fields, never interpolated raw.
+
+Anchor the root from trusted Mac settings, and traverse/create descendants with
+directory handles and no-follow checks on every component. Refuse linked inbox,
+attachment or staging folders, and root/ancestor identity changes during commit;
+checking only final realpath or O_NOFOLLOW on the leaf is insufficient. Use
+exclusive file creation and no-replace publication for every name, under the
+lock, with checks against folder-swap races. A write cannot escape the original
+vault even when an attacker swaps a folder for a symlink during import. Refuse
+hard-linked/pre-existing targets rather than writing through them.
+
+Add a private import journal in the Mac data directory, keyed by R2 destination,
+master-key fingerprint and id, with a unique key, ciphertext hash, reserved note
+and attachment paths, output hashes and prepared/filed/rejected states. Paths in
+this private journal are local, not telemetry. Store no note bodies there.
+Durably record the prepared reservation before creating files. Stage files in a
+private importer-owned directory on the vault filesystem; flush and fsync both
+attachments, then publish them without replacement and fsync their directories.
+Publish the complete Markdown last without replacement and fsync its parent.
+Only then durably mark filed (including the journal's directory on first create),
+then delete the R2 object. A failed delete is retried next cycle without writing
+another note. The visible Markdown is never half written or ahead of attachments.
+
+Recovery resumes a prepared reservation only for verified importer-owned files
+whose bytes match journal hashes; it cannot appropriate an unrelated file. A
+crash after Markdown publication but before marking filed reconciles that same
+reservation and marks it filed, not a new minute suffix. A changed/replaced
+partial file pauses that id for review, never overwrites it. Filed ids remain
+tombstones even if the user moves or deletes the note; a replay, including a
+re-upload after R2 deletion, is deleted without another note. A different blob
+for a filed id is rejected, never a revision. Losing/corrupting the journal
+pauses imports for recovery rather than treating it as empty. Keep a protected
+backup; do not prune filed tombstones or clear them on publish, stop or wipe.
+
+Bad ciphertext, wrong AAD, wrong HMAC, unsupported version or malformed/oversized
+payload: no local quarantine payload and no vault file. Record only a bounded
+rejected-id/hash/reason tombstone, then delete the rejected R2 object. Continue
+with other objects. For an object too large to fetch, use listing size/ETag as
+its rejection mark and delete without reading it. Fixed reason codes and counts
+only in logs, never OCR, filenames, URLs, tokens or library exception text;
+this follows the current sanitized cycle errors (`service.py:169–178`). No
+unbounded local hostile-blob archive. Transport/Keychain/disk/permission failures
+are retryable, not invalid uploads: leave the remote object and do not mark filed.
+
+Bound local damage even from a sender with both keys: at most 1 GiB of cumulative
+new import files per explicitly enabled import budget, at most 100,000 journal
+rows, and always leave at least 1 GiB free on both vault and journal volumes.
+Include staging, attachments and note bytes in reservations; reclaim only owned
+abandoned staging. At a limit, pause new imports with a fixed local status,
+leave objects in R2 and keep outbound publication running. Resuming a spent
+budget is a deliberate local action after review, never automatic pruning of
+replay history. Rate-limit repeated rejection logging. Remote quota and expiry
+still protect a Mac left off or paused.
+
+**Read-back.** The next build (the same cycle if import finished first) discovers
+the `.md` through `VaultIndex.build`, applies the ordinary gates and renders it
+as any other note (`src/onyx/mirror/build.py:393–424`). Nothing inserts it directly
+into the index or bypasses exclusion to manufacture a receipt. Publication
+uploads objects before committing its index; phone sync downloads before index
+commit and sweeps afterwards (`src/onyx/mirror/publish.py:1–6`;
+`OnyxMirror/Core/SyncEngine.swift:138–150`).
+
+PNG becomes a normal referenced asset, still subject to the home boundary and
+extension allowlist (`src/onyx/mirror/build.py:161–177`). Raw `.drawing` is filed
+and linked on the Mac but is not added to the mirror's asset allowlist in v1.
+The existing allowlist lookup refuses unknown extensions; no broadening just to
+return an opaque native attachment. Read-back is OCR plus PNG, not phone editing.
+Add an optional `inbox_id` on a published page entry, obtained from the validated
+generated frontmatter, to let the phone retire its local pending copy when that
+entry is committed. Carry it only on included, published pages, never in an
+independent global receipt list. Old phones ignore this optional field. A note
+excluded by configuration, or assets outside home, stays excluded; pending UI
+explains that upload acceptance alone does not guarantee mirrored read-back.
+
+**Provisioning, pairing and revocation.** Explicit inbox setup generates a new
+256-bit random base64url upload token, independent of the read token and master
+key. Add account `upload_token` to the Mac's `onyx-mirror` Keychain allowlist;
+it is optional for old mirrors and not a required publication credential
+(`src/onyx/mirror/secrets.py:21–40`). Use the existing stdin-only `security -i`
+writer (`secrets.py:97–105`). A dedicated provision step reads that Keychain
+value in memory and passes it on stdin to `wrangler secret put UPLOAD_TOKEN`;
+only the binding name is on argv. Never copy through env variables, a shell
+expansion, a temporary file, a transcript or deployment config. Worker secret
+storage is the explicit server-side exception to local Keychain-only custody.
+
+New pairing codes retain `onyxmirror1:` and the existing `u`, `t`, `k`, adding
+optional `w` for upload token. Only an explicit inbox pairing includes `w`;
+ordinary read pairing stays unchanged. Phone parsing and its stored Keychain
+form accept missing `w` as read-only, validate a present token as non-empty,
+canonical base64url decoding to 32 bytes, and refuse one equal to `t`. The
+current parser decodes only `u/t/k`, enforces HTTPS and a 32-byte master key;
+its Keychain uses WhenUnlockedThisDeviceOnly
+(`OnyxMirror/Core/Pairing.swift:35–85`, `:122–128`). Extend both parsed and
+stored forms with this optional field; older apps ignore it and remain readers.
+An already-paired updated phone remains read-only until explicitly re-paired;
+no token discovery route, upgrade request using the read token, or automatic
+permission grant. Hide/disable Save with a “Pair for handwritten notes” action
+when upload capability is absent.
+
+The plan's terminal QR description is already stale: current default pairing
+writes a temporary QR PNG opened in Preview, with terminal and clipboard modes
+also available (`src/onyx/mirror/cli.py:215–241`). To meet Keychain-only custody
+for the new credential, inbox pairing displays a QR rendered entirely in memory
+in a local native window, closing clears it, with no PNG/temp file, clipboard or
+terminal output option for a code carrying `w`. The phone scans into memory and
+stores the optional token only inside its existing Keychain pairing record.
+The code is a bearer secret; anyone scanning it gets both capabilities and the
+master key. No screenshots, analytics or QR contents in logs.
+
+Rotation replaces the single Worker upload binding, then updates the Mac
+Keychain and explicitly re-pairs authorized phones. No old-token grace period;
+a failure part-way is fail-closed and can be retried locally. Deleting/unsetting
+the binding revokes uploads without changing reads, `o/` or filed notes. Old
+queued ciphertext may use the new upload token if the master key is unchanged.
+Revoking reads is independent; losing a whole phone calls for rotating both
+tokens and the master key and republishing, not merely unpairing this Mac.
+Before planned master-key rotation, drain the inbox or explicitly review/discard
+pending captures; otherwise old-key uploads will be rejected. Neither stop nor
+rotation silently promises recovery of lost old keys.
+
+**Threat model.** A stolen locked phone has protected encrypted local files and
+an unlock-only, non-migrating Keychain item; an unlocked/compromised phone may
+have the master key and both tokens. It can read the published copy and submit
+valid new pages within quotas, but cannot edit an existing vault note, delete
+remote objects, list the inbox or select a destination. Encryption cannot hide
+content from a phone holding its decryption key. There is no per-device identity
+or selective device revocation in v1.
+
+A leaked upload token alone can submit garbage and consume the bounded inbox,
+rate allowance and Worker requests. It cannot decrypt, read/list, overwrite an
+occupied id or forge a payload that passes GCM and HMAC checks without the
+master key. A leaked read token alone can fetch guessed `o/` ids and ciphertext,
+not plaintext without the key, not `in/`, and cannot PUT. A key leak alone can
+open ciphertext already obtained but is not a Worker authorization credential.
+Replay of genuine bytes never files twice while the durable journal is intact.
+With master key and upload token, an attacker can create plausible new notes;
+there is no claim that OCR is trusted. Literal rendering, path isolation and
+no-execution preserve the filesystem and script boundaries.
+
+Oversized/chunked bodies are stopped at admission; malformed encrypted bodies
+are bounded before parse; hostile fields cannot become paths or active Markdown;
+PNG decoding is bounded and drawing bytes are never opened automatically. R2
+filling is contained by admission quotas and expiry rather than the free tier's
+size; saturation denies new uploads and can delay legitimate notes, not corrupt
+or expose `o/`. An authorized attacker can keep the quota saturated until
+revoked. Request charges and an unavailable Worker/R2 remain availability risks;
+quotas are not a guarantee of free service. Mac disk and journal budgets prevent
+unattended uploads consuming the whole disk. Existing cloud contents and revoked
+phones' offline copies are not retroactively erased.
+
+**Out of scope.** Editing an existing note from the phone, which reintroduces
+versions and merging. Typed text and ink on the same canvas. Multiple pages per
+submission, phone editing of the raw drawing after filing, per-device tokens,
+server-side OCR, a delivery receipt bypassing include gates and automatic
+publication of inbox notes regardless of configuration.
+
+**Invariants (tests to add).** These are acceptance tests, not assertions that
+new tests have been written by this specification. Keep all existing invariant
+tests. Worker prose names follow its current `node:test` style; its existing
+“only GET and HEAD are served” and “only /o/<64 lowercase hex> is served” tests
+remain scoped to the read surface, with the new surface tested independently.
+Run Worker tests with `node --test` in `integrations/mirror-worker`; Mac tests
+with `PYTHONPATH=src python -m unittest discover -s tests`; phone tests in the
+`OnyxMirrorTests` Xcode test target.
+
+- Gates, default-off inbox, missing primary vault, lazy dependencies, stop and
+  config round trips: `test_mirror_inbox_is_inert_without_every_gate` and
+  `test_stop_preserves_inbox_config_and_stops_imports` in
+  `tests/test_mirror_inbox.py`; retain `test_mirror_is_inert_without_its_config`.
+- Exact shared envelope, HMAC namespace, AAD, nonce randomness and strict bounded
+  schema: `test_mirror_inbox_matches_the_shared_vectors` and
+  `test_mirror_inbox_rejects_invalid_payloads_before_writing` in
+  `tests/test_mirror_inbox.py`; `testInboxMatchesTheSharedVectors` and
+  `testInboxSavesUseFreshNoncesAndStableRetryBytes` in
+  `OnyxMirrorTests/InboxTests.swift`. Synthetic vectors cover both directions,
+  wrong ids/keys/tags, duplicate keys, all fields/types and size boundaries.
+- Canvas snapshot, PNG/drawing agreement, local-only OCR, blank/error handling
+  and pre-queue limits: `testSaveSnapshotsInkAndRunsOnlyLocalOCR` and
+  `testFailedOrOversizedCaptureKeepsTheCanvas` in
+  `OnyxMirrorTests/InboxTests.swift` (injected renderer/OCR plus a real
+  PencilKit/Vision fixture); manually verify tool picker and finger ink on device.
+- Encrypted drafts/outbox, atomic crash recovery, separate sweep, limits,
+  unpair cleanup and key generation: `testInboxPersistsOnlyCiphertextAndSurvivesRestart`,
+  `testInboxSurvivesMirrorSweepAndRefusesAFullOutbox` and
+  `testUnpairAndKeyChangesDoNotLeakOrResendDrafts` in
+  `OnyxMirrorTests/InboxTests.swift`.
+- Separate upload client, redirects, status handling, retry triggers/backoff
+  and honest uploaded/filed states: `testInboxUploadNeverUsesReadTokenOrFollowsRedirects`
+  and `testInboxRetriesStableBytesAndRetainsUnconfirmedPages` in
+  `OnyxMirrorTests/InboxClientTests.swift`.
+- Worker capability split, missing/equal bindings, constant-time comparison,
+  malformed paths, no reads/listing and refusals before body/storage:
+  `PUT accepts only the separate upload bearer on /in/<64 lowercase hex>` and
+  `upload credentials never grant reads and read credentials never grant writes`
+  in `integrations/mirror-worker/test/inbox.test.js`. Assert the fixed digest
+  comparison loop as well as wrong-length/last-byte token cases.
+- Streaming cap, type/encoding, empty responses, no CORS/logged secrets and
+  errors: `inbox bodies are bounded even without an honest Content-Length` and
+  `inbox responses expose no content credentials or CORS headers` in
+  `integrations/mirror-worker/test/inbox.test.js`.
+- Atomic first-write-wins and retries: `concurrent inbox retries never replace accepted bytes`
+  in `integrations/mirror-worker/test/inbox.test.js`, including conflicting
+  bodies and failure after storage before response.
+- Durable admission, rate/count/byte limits, reconciliation and expiry:
+  `inbox admission stays bounded across concurrency crashes deletion and expiry`
+  in `integrations/mirror-worker/test/inbox.test.js`; exercise the real admission
+  coordinator in its local runtime, not only a fake bucket. Verify deployment's
+  prefix-specific 30-day lifecycle rule with synthetic objects before enablement.
+- Direct signed bounded/paginated R2 import, fair cycle budgets, namespace
+  separation, wipe and failure isolation:
+  `test_mirror_inbox_uses_signed_r2_and_never_sweeps_outgoing_objects` and
+  `test_mirror_inbox_is_bounded_and_cannot_block_publishing` in
+  `tests/test_mirror_inbox.py`.
+- New-only filenames, minute collisions, literal OCR, attachments, UTC offset
+  and hostile paths/symlink swaps/hard links:
+  `test_mirror_inbox_creates_only_new_notes_and_their_attachments` and
+  `test_mirror_inbox_never_writes_through_a_swapped_or_linked_folder` in
+  `tests/test_mirror_inbox.py`.
+- Durable commit, crash at every boundary, failed delete, replay after move or
+  deletion and changed partial files:
+  `test_mirror_inbox_recovery_files_each_id_once_and_deletes_only_after_commit`
+  in `tests/test_mirror_inbox.py`.
+- Rejection without payload quarantine, transport versus validation failures,
+  local budgets, logging and corrupt-journal fail-closed behaviour:
+  `test_mirror_inbox_rejects_bad_objects_without_unbounded_disk_or_logs` and
+  `test_mirror_inbox_pauses_at_local_limits_or_lost_journal` in
+  `tests/test_mirror_inbox.py`.
+- Ordinary gated read-back, PNG-only asset inclusion, optional receipt metadata,
+  no unpublished receipts and no duplicate filing:
+  `test_mirror_inbox_readback_obeys_every_publication_gate` in
+  `tests/test_mirror_inbox.py`; `testInboxIsConfirmedOnlyByACommittedPublishedPage`
+  in `OnyxMirrorTests/InboxTests.swift`. Include excluded notes and a vault
+  outside home, and old index/page entries without `inbox_id`.
+- Provisioning, no argv/env/files/logs/QR artifacts, optional capability pairing,
+  old stored pairings, rotation and revocation:
+  `test_mirror_inbox_credentials_stay_in_keychain_and_secret_stdin` and
+  `test_mirror_inbox_pairing_and_rotation_preserve_read_only_clients` in
+  `tests/test_mirror_inbox.py`; `testOldPairingsRemainReadOnly`,
+  `testUploadPairingRoundTripsOnlyInKeychain` and
+  `testUploadRotationNeverChangesTheMasterKeyOrReadToken` in
+  `OnyxMirrorTests/PairingTests.swift`; `revoking uploads leaves existing reads unchanged`
+  in `integrations/mirror-worker/test/inbox.test.js`. Extend the existing
+  credential-leak and tracked-private-endpoint tests with synthetic upload canaries.
+
+**Reviewer decisions still to confirm.** Is the primary Notes vault the right
+fixed destination? Are 8 MiB per page, 256 MiB/64 pending pages, 30-day remote
+retention and the explicit 1 GiB local import budget suitable for actual pages?
+Does the operational cost of durable admission fit this small Worker? Those
+numbers and admission must be reviewed before implementation, not omitted in
+favour of an unbounded upload route. Confirm the deployed Mac credential can
+GET as well as list/delete and who performs lifecycle and secret provisioning.
+
+### Inbox v1 build cut (2026-11-09)
+
+Chris approved building without the prose review. One user, one phone, one Mac
+that runs around the clock, so v1 builds the contract above with these cuts.
+Where this list and the section above disagree, this list wins. Everything not
+listed here is built as specified.
+
+- **No Durable Object admission coordinator.** The Worker bounds R2 with the
+  8 MiB streaming cap, a bounded `in/` list before accepting a new id (refuse with
+  429 at 64 outstanding objects), first-write-wins through R2's conditional put
+  (create only if absent; on a lost race compare bytes, 204 when they match, 409
+  when they don't), and the 30-day `in/` lifecycle rule. The count check can race.
+  Accept that: the upload token is the real gate, and revoking it stops a flood.
+  No hourly rate state.
+- **No local import budget** (the 1 GiB / 100,000-row limits). Keep only the
+  free-space floor: skip importing and leave objects in R2 while either volume
+  has less than 1 GiB free.
+- **Journal** is one small SQLite or JSON file in the Mac data directory, holding
+  filed and rejected ids with their ciphertext hash. A missing journal is a fresh
+  start. A corrupt journal pauses imports. Filing order is unchanged: attachments,
+  then the Markdown (both exclusive-create), then the journal, then the R2 delete.
+  Fsync the files; directory fsyncs are optional.
+- **Path safety stays in full**: `lstat` every component from the vault root
+  down, refuse symlinks and hard links, exclusive create, never replace.
+- **Phone**: there are no drafts. The canvas lives in memory until Save. The
+  outbox stores only sealed bytes, with complete file protection and excluded
+  from backup. The phone deletes an item after a 201 or 204. It does not wait for
+  read-back, and there is no `inbox_id` receipt in the index.
+- **Pairing** adds the optional `w` field through the existing pairing display
+  modes. Those already carry the master key and the read token, so `w` adds no
+  new exposure. No new native QR window.
+- **Read-back** is just the ordinary publication of the new `.md` and its PNG.
+- **Tests**: keep the invariant names above for what is built. Drop the tests
+  for the parts cut here.

@@ -6,6 +6,15 @@
 #
 #   npx wrangler secret put READ_TOKEN
 #
+# Optional separate inbox secret (value via stdin only from the Keychain provisioner;
+# never argv, env, shell expansion or a temporary file):
+#
+#   npx wrangler secret put UPLOAD_TOKEN
+#
+# Missing/empty/equal-to-read UPLOAD_TOKEN disables uploads only.
+# Before enabling uploads, configure/verify a 30-day R2 expiration rule for in/ ONLY.
+# Never expire o/. No Durable Object or hourly rate state in the Inbox v1 build cut.
+#
 # Keep account ids, bucket names and routes out of anything that is committed.
 
 name = "<your-worker-name>"
