@@ -20,6 +20,7 @@ SECURITY = "/usr/bin/security"
 
 MASTER_KEY = "master_key"
 READ_TOKEN = "read_token"
+UPLOAD_TOKEN = "upload_token"
 WORKER_URL = "worker_url"
 R2_ACCOUNT_ID = "r2_account_id"
 R2_BUCKET = "r2_bucket"
@@ -29,6 +30,7 @@ R2_SECRET_ACCESS_KEY = "r2_secret_access_key"
 ACCOUNTS = (
     MASTER_KEY,
     READ_TOKEN,
+    UPLOAD_TOKEN,
     WORKER_URL,
     R2_ACCOUNT_ID,
     R2_BUCKET,

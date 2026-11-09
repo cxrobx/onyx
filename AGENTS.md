@@ -137,7 +137,7 @@ listing.
 `test_a_missing_artifact_is_offered_where_its_page_went` (browser suite)
 
 **The phone mirror is inert, fenced and sealed.** `src/onyx/mirror/` publishes an
-encrypted, read-only copy of the vault for a phone (`docs/plans/phone-mirror.md`,
+encrypted copy of the vault for a phone that never edits existing Mac notes (`docs/plans/phone-mirror.md`,
 whose "Wire format v1" the Mac, the Worker in `integrations/mirror-worker/` and the
 iOS app all implement). This repo is public, so it does nothing unless the real
 entry point runs (`AppConfig.mirror`) *and* `mirror.toml` in the data dir says
@@ -147,8 +147,13 @@ it and it lives under the home folder. The Library's recent pages and recent ask
 Mac is encrypted or HMAC'd. Credentials live only in the Keychain (service
 `onyx-mirror`, written through `security -i` on stdin, never argv) and never reach
 settings, diagnostics, logs or reports. No endpoint, bucket or token is ever
-tracked. The Worker answers only an authenticated `GET`/`HEAD /o/<id>`, and 404s
-everything else.
+tracked. The Worker serves authenticated `GET`/`HEAD /o/<id>` with the read token.
+A separate, explicitly paired upload token permits only encrypted `PUT /in/<id>`.
+With every existing gate plus `inbox = true`, the Mac may create a new handwritten
+note and its attachments only under the primary Notes vault's `Inbox/Handwritten`;
+it never replaces existing files or writes through linked folders. This is a
+separate user-authorized create path, not a model write capability. Everything
+outside those two Worker capabilities gets 404.
 → `test_mirror_is_inert_without_its_config`,
 `test_mirror_publishes_only_included_folders`,
 `test_mirror_uploads_only_assets_a_page_references`,

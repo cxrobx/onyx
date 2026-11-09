@@ -676,6 +676,7 @@ class CredentialTests(MirrorTestCase):
         return {
             keychain.MASTER_KEY: generate_master(),
             keychain.READ_TOKEN: "ZSENTINEL-token-0001-abcdefghij",
+            keychain.UPLOAD_TOKEN: "dXBsb2FkLXN5bnRoZXRpYy1jYW5hcnktMDEyMzQ1Njc",
             keychain.WORKER_URL: "https://zsentinel.example.workers.dev",
             keychain.R2_ACCOUNT_ID: "ZSENTINELACCT0001",
             keychain.R2_BUCKET: "zsentinel-bucket-0001",

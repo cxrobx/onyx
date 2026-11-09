@@ -56,6 +56,10 @@ def validate(account: str, value: str) -> str:
             ok = False
         if not ok:
             raise MirrorNotConfigured("master_key must be 32 random bytes, base64url")
+    elif account == keychain.UPLOAD_TOKEN:
+        if (not re.fullmatch(r"[A-Za-z0-9_-]{43}", value)
+                or len(b64url_decode(value)) != 32 or b64url_encode(b64url_decode(value)) != value):
+            raise MirrorNotConfigured("upload_token must be canonical base64url of 32 random bytes")
     elif account == keychain.READ_TOKEN:
         if not _TOKEN_RE.fullmatch(value):
             raise MirrorNotConfigured("read_token must be at least 16 printable characters with no spaces")
@@ -74,7 +78,7 @@ def validate(account: str, value: str) -> str:
     return value
 
 
-def pairing_string(secrets: keychain.Secrets) -> str:
+def pairing_string(secrets: keychain.Secrets, *, inbox: bool = False) -> str:
     """``onyxmirror1:`` + base64url of ``{"u": worker URL, "t": read token, "k": master key}``."""
     values = {a: secrets.get(a) for a in keychain.PAIR_ACCOUNTS}
     missing = [a for a, v in values.items() if not v]
@@ -82,6 +86,13 @@ def pairing_string(secrets: keychain.Secrets) -> str:
         raise MirrorNotConfigured("missing in the Keychain: " + ", ".join(missing) + " (run `onyx mirror setup`)")
     body = {"u": values[keychain.WORKER_URL].rstrip("/"), "t": values[keychain.READ_TOKEN],
             "k": values[keychain.MASTER_KEY]}
+    if inbox:
+        token = secrets.get(keychain.UPLOAD_TOKEN)
+        if (not token or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token)
+                or len(b64url_decode(token)) != 32 or b64url_encode(b64url_decode(token)) != token
+                or token == body["t"]):
+            raise MirrorNotConfigured("a distinct canonical upload_token is required; run inbox-setup")
+        body["w"] = token
     return PAIRING_PREFIX + b64url_encode(json.dumps(body, separators=(",", ":")).encode("utf-8"))
 
 
@@ -99,6 +110,7 @@ def cmd_status(args, secrets, data_dir) -> int:
     if config:
         _say(f"Phone mirror: on, every {config.interval_minutes} min")
         _say("  include: " + ", ".join(config.include))
+        _say("  handwritten inbox: " + ("on" if config.inbox else "off"))
         if config.exclude:
             _say("  exclude: " + ", ".join(config.exclude))
     elif path.exists():
@@ -213,7 +225,7 @@ def _qr(text: str):
 
 
 def cmd_pair(args, secrets, data_dir) -> int:
-    text = pairing_string(secrets)
+    text = pairing_string(secrets, inbox=getattr(args, "inbox", False))
     if args.copy:
         try:
             subprocess.run(["/usr/bin/pbcopy"], input=text, text=True, check=True)
@@ -244,7 +256,7 @@ def cmd_pair(args, secrets, data_dir) -> int:
 
 def cmd_stop(args, secrets, data_dir) -> int:
     if mirror_config.disable(data_dir):
-        _say("Publishing is off (enabled = false in mirror.toml). A running Onyx stops at its next cycle.")
+        _say("Publishing and inbox imports are off (enabled = false in mirror.toml). A running Onyx stops at its next cycle.")
     else:
         _say("Nothing to stop: there is no mirror.toml.")
     return 0
@@ -257,20 +269,26 @@ def cmd_wipe(args, secrets, data_dir) -> int:
             _say("Not confirmed; nothing was deleted.")
             return 1
     with locked(data_dir):
-        ids = store.list_ids()
-        for id_ in ids:
-            store.delete(id_)
+        if hasattr(store, "wipe_objects"):
+            count = store.wipe_objects()
+        else:
+            ids = store.list_ids()
+            for id_ in ids:
+                store.delete(id_)
+            count = len(ids)
         clear_state(data_dir, store.destination)
-    _say(f"Deleted {len(ids)} objects and cleared the local record.")
+    _say(f"Deleted {count} objects and cleared the local record.")
     if mirror_config.load(data_dir):
         _say("Publishing is still on, so the next publish uploads again; run `onyx mirror stop` to end that.")
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="onyx mirror", description="The read-only phone mirror.")
+    parser = argparse.ArgumentParser(prog="onyx mirror", description="The phone mirror and opt-in handwritten inbox.")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    sub.add_parser("inbox-setup", help="Generate upload_token in the Keychain.")
+    sub.add_parser("inbox-provision", help="Pipe upload_token to Wrangler secret storage.")
     sub.add_parser("status", help="Is it on, when did it last publish, which Keychain accounts are set (names only).")
 
     setup = sub.add_parser("setup", help="Put the credentials in the Keychain and write a disabled mirror.toml.")
@@ -283,6 +301,7 @@ def build_parser() -> argparse.ArgumentParser:
     pub.add_argument("--to", metavar="DIR", help="Write the sealed objects into DIR instead of the bucket (a dry run).")
 
     pair = sub.add_parser("pair", help="Show the QR code that pairs a phone.")
+    pair.add_argument("--inbox", action="store_true", help="Include the upload capability explicitly.")
     how = pair.add_mutually_exclusive_group()
     how.add_argument("--copy", action="store_true",
                      help="Copy the pairing string to the clipboard instead. Clipboard managers and Universal "
@@ -298,7 +317,27 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-COMMANDS = {"status": cmd_status, "setup": cmd_setup, "publish": cmd_publish, "pair": cmd_pair,
+def cmd_inbox_setup(args, secrets, data_dir):
+    secrets.set(keychain.UPLOAD_TOKEN, stdlib_secrets.token_urlsafe(32))
+    _say("Generated upload_token. Provision it, then explicitly pair with --inbox.")
+    return 0
+
+
+def cmd_inbox_provision(args, secrets, data_dir):
+    token = secrets.get(keychain.UPLOAD_TOKEN)
+    if not token:
+        raise MirrorNotConfigured("upload_token is missing; run inbox-setup")
+    validate(keychain.UPLOAD_TOKEN, token)
+    done = subprocess.run(["wrangler", "secret", "put", "UPLOAD_TOKEN"],
+                          input=token + "\n", text=True, capture_output=True)
+    if done.returncode:
+        raise MirrorError("upload secret provisioning failed")
+    _say("Provisioned UPLOAD_TOKEN.")
+    return 0
+
+
+COMMANDS = {"inbox-setup": cmd_inbox_setup, "inbox-provision": cmd_inbox_provision,
+            "status": cmd_status, "setup": cmd_setup, "publish": cmd_publish, "pair": cmd_pair,
             "stop": cmd_stop, "wipe": cmd_wipe}
 
 

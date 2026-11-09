@@ -1,0 +1,418 @@
+"""Append-only handwritten imports. Called only under the publisher/wipe lock.
+
+No phone string becomes a path: only a verified HMAC id and a parsed date do.
+The build-cut journal deliberately has no prepared reservations: an interrupted
+unrecorded commit leaves a conflicting attachment directory for local review.
+It is never reused and can never cause a second note for that capture.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import struct
+import uuid
+import zlib
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from .crypto import b64url_encode
+from .errors import MirrorCryptoError, StoreError
+from .store import ID_RE, MAX_INBOX_BODY, InboxTooLarge
+
+MIB = 1024 * 1024
+FREE_FLOOR = 1024 * MIB
+MAX_PLAIN = 7 * MIB
+FIELDS = {"v", "kind", "capture_id", "created_at", "capture_utc_offset_minutes", "ocr_text", "png", "drawing"}
+
+
+class Invalid(ValueError):
+    """Invalid remote bytes, distinct from retryable local/transport errors."""
+
+
+def _pairs(pairs):
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise Invalid("schema")
+        out[k] = v
+    return out
+
+
+def _binary(value, maximum):
+    if not isinstance(value, str) or len(value) > (maximum * 4 + 2) // 3 or not re.fullmatch(r"[A-Za-z0-9_-]*", value):
+        raise Invalid("schema")
+    try:
+        raw = base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
+    except ValueError:
+        raise Invalid("schema") from None
+    if len(raw) > maximum or b64url_encode(raw) != value:
+        raise Invalid("schema")
+    return raw
+
+
+def validate_png(raw):
+    """Validate chunks/CRCs and the entire bounded scanline stream, including Adam7.
+
+    At most 64 KiB is inflated at once; no pixel buffer or external image helper.
+    """
+    def bad():
+        raise Invalid("png")
+    if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        bad()
+    pos, chunks, packed = 8, [], bytearray()
+    palette = None
+    while pos < len(raw):
+        if pos + 12 > len(raw):
+            bad()
+        n = int.from_bytes(raw[pos:pos+4], "big")
+        kind, body = raw[pos+4:pos+8], raw[pos+8:pos+8+n]
+        if pos + n + 12 > len(raw) or not re.fullmatch(b"[A-Za-z]{4}", kind) or kind[2] & 32:
+            bad()
+        crc = int.from_bytes(raw[pos+8+n:pos+12+n], "big")
+        if zlib.crc32(kind + body) & 0xffffffff != crc:
+            bad()
+        if kind == b"IHDR" and chunks or kind in (b"IHDR", b"PLTE", b"IEND") and kind in chunks:
+            bad()
+        if kind == b"PLTE":
+            if b"IDAT" in chunks or not n or n % 3 or n > 768:
+                bad()
+            palette = n // 3
+        if kind == b"IDAT":
+            if b"IDAT" in chunks and chunks[-1] != b"IDAT":
+                bad()
+            packed.extend(body)
+        if not kind[0] & 32 and kind not in (b"IHDR", b"PLTE", b"IDAT", b"IEND"):
+            bad()
+        chunks.append(kind)
+        pos += n + 12
+        if kind == b"IHDR":
+            if n != 13:
+                bad()
+            w, h, depth, color, comp, filt, interlace = struct.unpack(">IIBBBBB", body)
+            depths = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
+            if (not 0 < w <= 3072 or not 0 < h <= 3072 or w*h > 8_000_000
+                    or depth not in depths.get(color, ()) or comp or filt or interlace not in (0, 1)):
+                bad()
+        if kind == b"IEND":
+            if n or pos != len(raw):
+                bad()
+            break
+    if not chunks or chunks[0] != b"IHDR" or chunks[-1] != b"IEND" or b"IDAT" not in chunks:
+        bad()
+    if color == 3 and (palette is None or palette > 2**depth) or color in (0, 4) and palette is not None:
+        bad()
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]
+    passes = [(0, 0, 1, 1)] if interlace == 0 else [(0,0,8,8),(4,0,8,8),(0,4,4,8),(2,0,4,4),(0,2,2,4),(1,0,2,2),(0,1,1,2)]
+    rows = []
+    for x, y, dx, dy in passes:
+        pw, ph = max(0, (w-x+dx-1)//dx), max(0, (h-y+dy-1)//dy)
+        if pw and ph:
+            rows.extend([1 + (pw*channels*depth+7)//8] * ph)
+    expected, total, row, offset = sum(rows), 0, 0, 0
+    decoder = zlib.decompressobj()
+    pending = bytes(packed)
+    try:
+        while pending:
+            out = decoder.decompress(pending, 65536)
+            pending = decoder.unconsumed_tail
+            total += len(out)
+            if total > expected:
+                bad()
+            i = 0
+            while i < len(out):
+                if row >= len(rows) or offset == 0 and out[i] > 4:
+                    bad()
+                step = min(len(out)-i, rows[row]-offset)
+                i += step
+                offset += step
+                if offset == rows[row]:
+                    row, offset = row+1, 0
+        if total != expected or not decoder.eof or decoder.unused_data:
+            bad()
+    except zlib.error:
+        bad()
+
+
+def validate(plaintext, id, keys):
+    if len(plaintext) > MAX_PLAIN:
+        raise Invalid("size")
+    try:
+        obj = json.loads(plaintext.decode("utf-8"), object_pairs_hook=_pairs,
+                         parse_constant=lambda _: (_ for _ in ()).throw(Invalid("schema")))
+        if not isinstance(obj, dict) or set(obj) != FIELDS:
+            raise Invalid("schema")
+        if type(obj["v"]) is not int or obj["v"] != 1 or obj["kind"] != "handwritten":
+            raise Invalid("schema")
+        capture = obj["capture_id"]
+        if not isinstance(capture, str) or str(uuid.UUID(capture)) != capture:
+            raise Invalid("schema")
+        if keys.ident("inbox:" + capture) != id:
+            raise Invalid("hmac")
+        when = obj["created_at"]
+        if not isinstance(when, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", when):
+            raise Invalid("schema")
+        parsed = datetime.strptime(when, "%Y-%m-%dT%H:%M:%SZ")
+        offset = obj["capture_utc_offset_minutes"]
+        if type(offset) is not int or not -840 <= offset <= 840:
+            raise Invalid("schema")
+        local = parsed + timedelta(minutes=offset)
+        ocr = obj["ocr_text"]
+        if not isinstance(ocr, str) or len(ocr.encode("utf-8")) > 64*1024:
+            raise Invalid("schema")
+        png, drawing = _binary(obj["png"], 4*MIB), _binary(obj["drawing"], MIB)
+        validate_png(png)
+        return obj, local, png, drawing
+    except Invalid:
+        raise
+    except (ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError):
+        raise Invalid("schema") from None
+
+
+class SafeTree:
+    """Open directory chain; all writes use handles, with identity checks around each step.
+
+    A renamed directory handle cannot redirect a write through a substituted link.
+    Full chain checks also stop subsequent writes when a root/ancestor is moved.
+    """
+    def __init__(self, root):
+        self.handles = []
+        self.edges = []
+        root = Path(os.path.abspath(root))
+        try:
+            self.handles.append(os.open("/", os.O_RDONLY | os.O_DIRECTORY))
+            for name in root.parts[1:]:
+                self.descend(name, create=False)
+        except BaseException:
+            self.close()
+            raise
+
+    def check(self):
+        for parent, name, child in self.edges:
+            before = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            current = os.fstat(child)
+            if not stat.S_ISDIR(before.st_mode) or (before.st_dev, before.st_ino) != (current.st_dev, current.st_ino):
+                raise OSError("inbox directory changed")
+
+    @property
+    def fd(self):
+        return self.handles[-1]
+
+    def descend(self, name, *, create=True, exclusive=False):
+        self.check()
+        if create:
+            try:
+                os.mkdir(name, mode=0o700, dir_fd=self.fd)
+            except FileExistsError:
+                if exclusive:
+                    raise
+        before = os.stat(name, dir_fd=self.fd, follow_symlinks=False)
+        if not stat.S_ISDIR(before.st_mode):
+            raise OSError("inbox linked directory refused")
+        child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self.fd)
+        opened = os.fstat(child)
+        if (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
+            os.close(child)
+            raise OSError("inbox directory changed")
+        self.edges.append((self.fd, name, child))
+        self.handles.append(child)
+        self.check()
+
+    def write(self, name, body):
+        self.check()
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=self.fd)
+        with os.fdopen(fd, "wb") as f:
+            if os.fstat(f.fileno()).st_nlink != 1:
+                raise OSError("inbox hard link refused")
+            self.check()
+            f.write(body)
+            f.flush()
+            os.fsync(f.fileno())
+            self.check()
+            leaf = os.stat(name, dir_fd=self.fd, follow_symlinks=False)
+            if leaf.st_nlink != 1 or (leaf.st_dev, leaf.st_ino) != (os.fstat(f.fileno()).st_dev, os.fstat(f.fileno()).st_ino):
+                raise OSError("inbox file changed")
+
+    def close(self):
+        for fd in reversed(self.handles):
+            os.close(fd)
+        self.handles = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+def markdown(obj, local, id):
+    # Numeric entities keep all punctuation, leading whitespace, HTML and vault
+    # extensions literal while leaving words searchable in Markdown and HTML.
+    ocr = obj["ocr_text"]
+    literal = "".join(ch if ch.isalnum() or ch in "\n\r" else f"&#{ord(ch)};" for ch in ocr)
+    date = f"{local.year:04d}-{local.month:02d}-{local.day:02d} {local.hour:02d}{local.minute:02d}"
+    text = (f"---\nonyx_inbox_id: {id}\ncreated_at: {obj['created_at']}\n"
+            f"capture_utc_offset_minutes: {obj['capture_utc_offset_minutes']}\n---\n\n# {date}\n\n"
+            f"![Handwritten page](Attachments/{id}/page.png)\n\n"
+            f"[Original drawing](Attachments/{id}/page.drawing)\n\n## OCR\n\n"
+            + (literal if ocr else "No text recognized.") + "\n")
+    return date, text.encode("utf-8")
+
+
+def file_capture(root, id, validated):
+    obj, local, png, drawing = validated
+    date, md = markdown(obj, local, id)
+    with SafeTree(root) as tree:
+        tree.descend("Inbox")
+        tree.descend("Handwritten")
+        note_fd = tree.fd
+        tree.descend("Attachments")
+        tree.descend(id, exclusive=True)  # never appropriate a foreign/partial directory
+        tree.write("page.png", png)
+        tree.write("page.drawing", drawing)
+        # Whole Markdown appears only after its attachments. The private staging
+        # directory is newly owned, not a pre-existing folder that could be linked.
+        tree.write("note.part", md)
+        for n in range(1, 100001):
+            name = date + (f" ({n})" if n > 1 else "") + ".md"
+            tree.check()
+            try:
+                os.link("note.part", name, src_dir_fd=tree.fd, dst_dir_fd=note_fd, follow_symlinks=False)
+            except FileExistsError:
+                info = os.stat(name, dir_fd=note_fd, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise OSError("inbox linked target refused")
+                continue
+            os.unlink("note.part", dir_fd=tree.fd)
+            tree.check()
+            return
+        raise OSError("inbox minute exhausted")
+
+
+class Journal:
+    """One private, atomic JSON journal: ids/hashes/status only; never payloads."""
+    def __init__(self, data_dir):
+        self.tree = SafeTree(data_dir)
+        try:
+            self.tree.descend("mirror")
+            self.state = {"v": 1, "records": {}, "cursors": {}}
+            try:
+                fd = os.open("inbox.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.tree.fd)
+            except FileNotFoundError:
+                return
+            with os.fdopen(fd, "r", encoding="utf-8") as f:
+                if os.fstat(f.fileno()).st_nlink != 1:
+                    raise OSError("inbox journal linked")
+                self.state = json.load(f, object_pairs_hook=_pairs)
+            if (not isinstance(self.state, dict) or self.state.get("v") != 1
+                    or set(self.state) != {"v", "records", "cursors"}
+                    or not isinstance(self.state["records"], dict) or not isinstance(self.state["cursors"], dict)):
+                raise ValueError()
+            for key, row in self.state["records"].items():
+                if (not ID_RE.fullmatch(key) or not isinstance(row, dict) or set(row) != {"sha", "state", "reason"}
+                        or not ID_RE.fullmatch(row["sha"]) or row["state"] not in ("filed", "rejected")
+                        or row["reason"] not in ("", "schema", "size", "png", "hmac", "crypto", "key")):
+                    raise ValueError()
+            for key, cursor in self.state["cursors"].items():
+                if not ID_RE.fullmatch(key) or cursor is not None and (not isinstance(cursor, str) or len(cursor) > 4096):
+                    raise ValueError()
+        except BaseException:
+            self.tree.close()
+            raise
+
+    def save(self):
+        tree = self.tree
+        tmp = "inbox-" + uuid.uuid4().hex + ".tmp"
+        payload = json.dumps(self.state, separators=(",", ":")).encode()
+        if os.fstatvfs(tree.fd).f_bavail * os.fstatvfs(tree.fd).f_frsize < FREE_FLOOR + len(payload):
+            raise OSError("inbox journal space floor")
+        tree.write(tmp, payload)
+        tree.check()
+        try:
+            info = os.stat("inbox.json", dir_fd=tree.fd, follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise OSError("inbox journal linked")
+        except FileNotFoundError:
+            pass
+        os.replace(tmp, "inbox.json", src_dir_fd=tree.fd, dst_dir_fd=tree.fd)
+        tree.check()
+
+
+def drain(*, config, store, keys, roots, data_dir, enabled=None):
+    """At most 16 objects / 64 MiB, one bounded GET at a time. No exception text logged."""
+    root = roots.get("Notes")
+    if not config.enabled or not config.include or not config.inbox or root is None or not root.is_dir():
+        return
+    if min(shutil.disk_usage(root).free, shutil.disk_usage(data_dir).free) < FREE_FLOOR:
+        return
+    journal = Journal(data_dir)  # corruption propagates to the isolated caller; never assume empty
+    try:
+        namespace = hashlib.sha256((store.destination + keys.ident("inbox-journal")).encode()).hexdigest()
+        cursor = journal.state["cursors"].get(namespace)
+        fetched = processed = 0
+        while processed < 16:
+            entries, following = store.list_inbox(cursor, limit=16-processed)
+            # Advance before work so a retryable poison object cannot starve later
+            # pages. The next pass wraps at the end, including unprocessed entries.
+            journal.state["cursors"][namespace] = following
+            journal.save()
+            for entry in entries:
+                if enabled is not None and not enabled():
+                    return
+                if min(shutil.disk_usage(root).free, shutil.disk_usage(data_dir).free) < FREE_FLOOR + 8*MIB:
+                    return
+                processed += 1
+                id = entry.key[3:]
+                record = hashlib.sha256((namespace + entry.key).encode()).hexdigest()
+                reason, digest, blob = "", "", None
+                if not ID_RE.fullmatch(id):
+                    reason = "key"
+                elif not 28 <= entry.size <= MAX_INBOX_BODY:
+                    reason = "size"
+                else:
+                    if fetched + MAX_INBOX_BODY + 1 > 64*MIB:
+                        return
+                    try:
+                        blob = store.get_inbox(id, limit=MAX_INBOX_BODY)
+                    except InboxTooLarge:
+                        fetched += MAX_INBOX_BODY + 1
+                        reason = "size"
+                    except (StoreError, OSError):
+                        fetched += MAX_INBOX_BODY + 1  # a failed read may already have consumed its allowance
+                        continue  # remote object retained; another entry may still file
+                    else:
+                        fetched += len(blob)
+                        digest = hashlib.sha256(blob).hexdigest()
+                if not digest:
+                    digest = hashlib.sha256(f"{entry.size}:{entry.etag}".encode()).hexdigest()
+                if record in journal.state["records"]:
+                    store.delete_inbox(entry.key)  # replay/conflicting blob never files again
+                    continue
+                if not reason:
+                    try:
+                        if not 28 <= len(blob) <= MAX_INBOX_BODY:
+                            raise Invalid("size")
+                        validated = validate(keys.open_blob(id, blob), id, keys)
+                    except MirrorCryptoError:
+                        reason = "crypto"
+                    except Invalid as exc:
+                        reason = str(exc)
+                    else:
+                        try:
+                            file_capture(root, id, validated)
+                        except OSError:
+                            continue  # partial/foreign paths require review; never overwrite
+                journal.state["records"][record] = {"sha": digest, "state": "rejected" if reason else "filed", "reason": reason}
+                journal.save()  # attachments → complete md → fsynced journal → remote delete
+                store.delete_inbox(entry.key)
+            cursor = following
+            journal.state["cursors"][namespace] = cursor
+            journal.save()
+            if not following or not entries:
+                break
+    finally:
+        journal.tree.close()

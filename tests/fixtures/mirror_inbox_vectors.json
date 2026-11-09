@@ -1,0 +1,10 @@
+{
+  "description": "Synthetic Inbox v1 vector; JSON is uncompressed UTF-8, id is ASCII AAD. Not a real PKDrawing.",
+  "master_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "master_key_b64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "capture_id": "00112233-4455-4677-8899-aabbccddeeff",
+  "nonce_hex": "000102030405060708090a0b",
+  "plaintext_utf8": "{\"v\":1,\"kind\":\"handwritten\",\"capture_id\":\"00112233-4455-4677-8899-aabbccddeeff\",\"created_at\":\"2026-11-09T02:03:04Z\",\"capture_utc_offset_minutes\":-300,\"ocr_text\":\"Synthetic ink: **literal**\\n<sample>\",\"png\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX-XDSwAAAABJRU5ErkJggg\",\"drawing\":\"c3ludGhldGljIGRyYXdpbmcgYnl0ZXM\"}",
+  "id": "799ae5d3f0c28bcc246c4cc01ce53e9ad06874729b14759b3ef2ecc7afe5a234",
+  "sealed_hex": "000102030405060708090a0bd8eb7a26a034b72558170316a876738585222a36537d4904dadaf3dbc281b16ec472af0b1d95fb76802a8876cbc2cbf08302148319ea27519ed4bd2ffeab5bf0ee4e1f0a0fb585cea8adf2e02ad65fd953d79551c6b43f9e283a455c395511533e1777b33768215613ddd64be25edf1c1d4ce832d16b29d83c0c9a2682cf350828319d66d64b7e0586e59dee59f5ddf702cf073b4e52b9123703cc7fcaa0974879b19667e192fd6ee53ae0a2be921f584ee58c44dbff57c1fdf1210e22d16e8381aba36787fcae7e1ef73015a9ccb2b8639fd4d715139c8d0a8541d5713fb264778f7923bb2b8fd47ee89ee56af66a58c8180669012c37f167ff51f744d90add525cbf49defe9123e5eaa874c61747819eab03c65cde5d7eebbfc4d4262fff91485ba7d8dce0c60a4f8156d90bc740fe10de2253b46123121657e01dfadeb42e18e57024ee946929bacd5949dd2357e41e47f37d5cf465850e9de465734e50547796a3ef4d1231541c38b0"
+}

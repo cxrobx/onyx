@@ -14,6 +14,7 @@ import re
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Protocol
@@ -30,6 +31,26 @@ TIMEOUT = 120
 
 _ACCOUNT_RE = re.compile(r"[A-Za-z0-9]{8,64}")
 _BUCKET_RE = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
+
+
+INBOX_PREFIX = "in/"
+MAX_INBOX_BODY = 8 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class InboxObject:
+    key: str  # always includes the fixed in/ prefix; malformed names are retained for rejection/wipe
+    size: int
+    etag: str = ""
+
+
+def _inbox_key(key: str) -> None:
+    if not isinstance(key, str) or not key.startswith(INBOX_PREFIX) or len(key.encode()) > 1024:
+        raise StoreError("invalid inbox key")
+
+
+class InboxTooLarge(StoreError):
+    """Bounded response exceeded its advertised/allowed size."""
 
 
 class Store(Protocol):
@@ -81,6 +102,31 @@ class LocalDirStore:
         if not folder.is_dir():
             return []
         return sorted(p.name for p in folder.iterdir() if ID_RE.fullmatch(p.name))
+
+
+    def list_inbox(self, cursor=None, limit=16):
+        folder = self.dir / "in"
+        names = sorted(p.name for p in folder.iterdir()) if folder.exists() else []
+        names = [n for n in names if cursor is None or n > cursor]
+        selected = names[:max(1, min(limit, 16))]
+        return ([InboxObject("in/" + n, (folder / n).lstat().st_size) for n in selected],
+                selected[-1] if len(names) > len(selected) else None)
+
+    def get_inbox(self, id, limit=MAX_INBOX_BODY):
+        _check_id(id)
+        with (self.dir / "in" / id).open("rb") as stream:
+            blob = stream.read(min(limit, MAX_INBOX_BODY) + 1)
+        if len(blob) > min(limit, MAX_INBOX_BODY):
+            raise InboxTooLarge("inbox response exceeds limit")
+        return blob
+
+    def delete_inbox(self, key):
+        _inbox_key(key)
+        # Local stores cannot represent arbitrary S3 keys as paths.
+        name = key[3:]
+        if not name or "/" in name or name in (".", ".."):
+            raise StoreError("invalid local inbox key")
+        (self.dir / "in" / name).unlink(missing_ok=True)
 
 
 # -- SigV4 ---------------------------------------------------------------------------------------------
@@ -153,7 +199,7 @@ class R2Store:
                    values[keychain.R2_ACCESS_KEY_ID], values[keychain.R2_SECRET_ACCESS_KEY], **kwargs)
 
     def _request(self, method: str, path: str, *, query: list[tuple[str, str]] | None = None,
-                 body: bytes = b"") -> bytes:
+                 body: bytes = b"", limit: int | None = None) -> bytes:
         query = query or []
         payload_hash = hashlib.sha256(body).hexdigest()
         amz_date = self._clock().astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -173,7 +219,15 @@ class R2Store:
                 request.add_header(name, value)
         try:
             with self._opener(request) as response:
-                return response.read()
+                if limit is None:
+                    return response.read()
+                length = response.headers.get("Content-Length")
+                if length is not None and (not length.isdecimal() or int(length) > limit):
+                    raise InboxTooLarge("R2 response exceeds limit")
+                result = response.read(limit + 1)
+                if len(result) > limit:
+                    raise InboxTooLarge("R2 response exceeds limit")
+                return result
         except urllib.error.HTTPError as exc:
             if method == "DELETE" and exc.code == 404:
                 return b""
@@ -210,3 +264,59 @@ class R2Store:
             token = root.findtext("{*}NextContinuationToken")
             if not truncated or not token:
                 return ids
+
+
+    def list_inbox(self, cursor: str | None = None, limit: int = 16) -> tuple[list[InboxObject], str | None]:
+        limit = max(1, min(16, limit))
+        query = [("list-type", "2"), ("prefix", INBOX_PREFIX), ("max-keys", str(limit))]
+        if cursor:
+            query.append(("continuation-token", cursor))
+        body = self._request("GET", f"/{self._bucket}", query=query, limit=64 * 1024)
+        try:
+            root = ET.fromstring(body)
+            entries = []
+            for row in root.findall("{*}Contents"):
+                key = row.findtext("{*}Key") or ""
+                _inbox_key(key)
+                size = int(row.findtext("{*}Size") or "-1")
+                if size < 0 or len(entries) >= limit:
+                    raise ValueError()
+                entries.append(InboxObject(key, size, (row.findtext("{*}ETag") or "")[:128]))
+            token = root.findtext("{*}NextContinuationToken")
+            if token and len(token) > 4096:
+                raise ValueError()
+            if (root.findtext("{*}IsTruncated") or "").lower() == "true" and not token:
+                raise ValueError()
+            return entries, token
+        except (ValueError, ET.ParseError):
+            raise StoreError("R2 inbox LIST is invalid") from None
+
+    def get_inbox(self, id: str, limit: int = MAX_INBOX_BODY) -> bytes:
+        _check_id(id)
+        return self._request("GET", f"/{self._bucket}/in/{id}", limit=min(limit, MAX_INBOX_BODY))
+
+    def delete_inbox(self, key: str) -> None:
+        _inbox_key(key)
+        self._request("DELETE", f"/{self._bucket}/{key}")
+
+    def wipe_objects(self) -> int:
+        count = 0
+        # Unlike ordinary publication, wipe includes malformed keys in both namespaces.
+        for prefix in (PREFIX, INBOX_PREFIX):
+            while True:
+                body = self._request("GET", f"/{self._bucket}",
+                                     query=[("list-type", "2"), ("prefix", prefix), ("max-keys", "16")],
+                                     limit=64 * 1024)
+                try:
+                    root = ET.fromstring(body)
+                except ET.ParseError:
+                    raise StoreError("R2 wipe LIST is invalid") from None
+                keys = [node.text or "" for node in root.findall("{*}Contents/{*}Key")]
+                if not keys:
+                    break
+                if len(keys) > 16 or any(not k.startswith(prefix) for k in keys):
+                    raise StoreError("R2 wipe LIST is invalid")
+                for key in keys:
+                    self._request("DELETE", f"/{self._bucket}/{key}")
+                    count += 1
+        return count

@@ -185,6 +185,16 @@ def publish(*, config: MirrorConfig, secrets: keychain.Secrets, store: Store, ro
     published_at = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     with locked(data_dir):
+        if config.inbox:
+            # Same lock owner for both directions. Inbox failures never block publication.
+            from .inbox import drain
+            from . import config as mirror_config
+            import logging
+            try:
+                drain(config=config, store=store, keys=keys, roots=roots, data_dir=data_dir,
+                      enabled=lambda: bool((fresh := mirror_config.load(data_dir)) and fresh.inbox))
+            except Exception:
+                logging.getLogger("onyx.mirror").warning("mirror: inbox paused")
         built = build(roots=roots, include=list(config.include), exclude=list(config.exclude),
                       ids=keys.ident, markdown_css=markdown_css)
         current = {}

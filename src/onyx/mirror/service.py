@@ -9,6 +9,7 @@ describe_error``), never as a library's text, because that text can quote an end
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import Callable
@@ -48,7 +49,9 @@ def roots_from_settings(settings: dict) -> dict[str, Path]:
 
     roots: dict[str, Path] = {}
     if (notes := folder(settings.get("vault_root"))) is not None:
-        roots["Notes"] = notes
+        # Keep the lexical primary root for the importer's no-follow walk. Resolving
+        # it here would hide a linked vault root before the create boundary sees it.
+        roots["Notes"] = Path(os.path.abspath(Path(str(settings["vault_root"]).strip()).expanduser()))
     taken = {"notes", "artifacts"}
     extra = settings.get("extra_vault_roots")
     for raw in extra if isinstance(extra, list) else []:
