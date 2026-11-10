@@ -152,7 +152,13 @@ A separate, explicitly paired upload token permits only encrypted `PUT /in/<id>`
 With every existing gate plus `inbox = true`, the Mac may create a new handwritten
 note and its attachments only under the primary Notes vault's `Inbox/Handwritten`;
 it never replaces existing files or writes through linked folders. This is a
-separate user-authorized create path, not a model write capability. Everything
+separate user-authorized create path, not a model write capability. Optional Mac-side handwriting transcription uses only Apple's on-device
+`SystemLanguageModel.default` via `Contents/Helpers/onyx-handwriting` (macOS 27+);
+never add a network or Private Cloud Compute fallback. `handwriting = "off"`
+disables automatic transcription. Success adds literal fenced `## Text` and
+`## OCR (phone)` sections; failure preserves the original `## OCR` format.
+The explicit `onyx mirror inbox-retext <note.md>` rewrite takes `state.lock` and
+stays inside `Inbox/Handwritten` with the same no-follow discipline. Everything
 outside those two Worker capabilities gets 404.
 → `test_mirror_is_inert_without_its_config`,
 `test_mirror_publishes_only_included_folders`,

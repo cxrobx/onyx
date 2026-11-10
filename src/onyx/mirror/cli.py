@@ -287,6 +287,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="onyx mirror", description="The phone mirror and opt-in handwritten inbox.")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    retext = sub.add_parser("inbox-retext", help="Transcribe an existing handwritten inbox note on this Mac.")
+    retext.add_argument("note", metavar="note.md")
     sub.add_parser("inbox-setup", help="Generate upload_token in the Keychain.")
     sub.add_parser("inbox-provision", help="Pipe upload_token to Wrangler secret storage.")
     sub.add_parser("status", help="Is it on, when did it last publish, which Keychain accounts are set (names only).")
@@ -342,7 +344,27 @@ def cmd_inbox_provision(args, secrets, data_dir):
     return 0
 
 
-COMMANDS = {"inbox-setup": cmd_inbox_setup, "inbox-provision": cmd_inbox_provision,
+def cmd_inbox_retext(args, secrets, data_dir):
+    from . import inbox, service
+
+    db = _open_storage(data_dir)
+    try:
+        root = service.roots_from_settings(db.settings()).get("Notes")
+        if root is None:
+            raise MirrorNotConfigured("a primary Notes vault is required")
+        with locked(data_dir):
+            try:
+                changed = inbox.retext(root, Path(args.note))
+            except (ValueError, OSError, UnicodeError):
+                _fail("refused unsafe or invalid handwritten inbox note")
+                return 2
+        _say("Transcribed on device." if changed else "No transcription available; note unchanged.")
+        return 0 if changed else 1
+    finally:
+        db.close()
+
+
+COMMANDS = {"inbox-retext": cmd_inbox_retext, "inbox-setup": cmd_inbox_setup, "inbox-provision": cmd_inbox_provision,
             "status": cmd_status, "setup": cmd_setup, "publish": cmd_publish, "pair": cmd_pair,
             "stop": cmd_stop, "wipe": cmd_wipe}
 

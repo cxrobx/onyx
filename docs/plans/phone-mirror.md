@@ -502,6 +502,29 @@ and bytes after expiration. Reconcile expiry/deletion before admitting more;
 test crashes between reservation, R2 commit and response. These are new required
 deployment pieces, not capabilities present in today's Worker.
 
+### Mac-side transcription
+
+With `inbox = true`, `handwriting = "on-device"` (the default) asks Apple's
+`SystemLanguageModel.default` on macOS 27+ to read the validated PNG. The bundled
+`Contents/Helpers/onyx-handwriting` receives image bytes through stdin and decodes
+them in memory. It uses only the on-device model, with no network service or
+Private Cloud Compute. `handwriting = "off"` disables this step.
+
+A successful reading adds `transcribed_by: apple-on-device` to frontmatter and a
+literal fenced `## Text` section; the original phone reading remains under
+`## OCR (phone)`. Fences outsize every backtick run in each reading. Unavailable
+models, refusals, errors, output over 64 KiB and a 60-second timeout leave the
+original `## OCR` format intact and do not prevent filing. The helper runs under
+the existing publisher lock, before note publication and journal commit.
+
+`onyx mirror inbox-retext <note.md>` explicitly retries a filed note, retaining
+its frontmatter and phone OCR. It takes the same `state.lock`, reads only the
+note's `Attachments/<onyx_inbox_id>/page.png`, refuses paths outside the vault's
+`Inbox/Handwritten` and linked components, and atomically replaces the note only
+when a new reading is available. It can be run independently of the automatic
+transcription switch. For development, `ONYX_HANDWRITING_HELPER` must name an
+absolute executable path; the bundled app otherwise uses its fixed helper path.
+
 **Mac import and durable filing.** Run a bounded inbox drain inside the existing
 publisher cycle, after its config check and before building the outgoing mirror.
 It shares the publisher/wipe process lock (currently

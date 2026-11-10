@@ -124,6 +124,9 @@ swiftc -target "$BUILD_ARCH-apple-macos$MIN_MACOS" \
   -F "$SPARKLE_DIR" -framework Cocoa -framework WebKit -framework UniformTypeIdentifiers -framework Sparkle \
   -Xlinker -rpath -Xlinker @executable_path/../Frameworks -O \
   "$DIR/Onyx.swift" -o "$BUNDLE/Contents/MacOS/$BIN_NAME"
+mkdir -p "$BUNDLE/Contents/Helpers"
+swiftc -target "$BUILD_ARCH-apple-macos$MIN_MACOS" -O \
+  "$DIR/handwriting.swift" -o "$BUNDLE/Contents/Helpers/onyx-handwriting"
 # ditto keeps the framework's Versions/Current symlinks, which a plain file copy flattens and breaks.
 ditto "$SPARKLE_DIR/Sparkle.framework" "$BUNDLE/Contents/Frameworks/Sparkle.framework"
 
@@ -136,6 +139,7 @@ cp "$DIR/icon/Assets.car" "$BUNDLE/Contents/Resources/Assets.car"
 
 echo "→ Signing…"
 if [ -n "$SIGN_IDENTITY" ] && [ "$SIGN_IDENTITY" != "-" ]; then
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$BUNDLE/Contents/Helpers/onyx-handwriting"
   # Sparkle's helpers, innermost first, as its documentation gives them for Developer ID (no --deep): the
   # two XPC services, the Autoupdate tool, the Updater app, then the framework around them. Each needs the
   # hardened runtime and a timestamp to notarize. The downloader keeps the entitlements it was built with.
@@ -168,6 +172,7 @@ else
     DEV_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
       | awk '/"Apple Development: /{print $2; exit}' || true)"
   fi
+  codesign --force --options runtime --sign "${DEV_IDENTITY:--}" "$BUNDLE/Contents/Helpers/onyx-handwriting"
   if [ -n "$DEV_IDENTITY" ] && codesign --force --deep --sign "$DEV_IDENTITY" "$BUNDLE"; then
     echo "  Signed with the Apple Development identity $DEV_IDENTITY"
   else

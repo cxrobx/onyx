@@ -20,6 +20,7 @@ import zlib
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .handwriting import transcribe
 from .crypto import b64url_encode
 from .errors import MirrorCryptoError, StoreError
 from .store import ID_RE, MAX_INBOX_BODY, InboxTooLarge
@@ -294,24 +295,31 @@ class SafeTree:
         self.close()
 
 
-def markdown(obj, local, id):
+def fenced(text):
+    fence = "`" * max(3, 1 + max((len(m.group()) for m in re.finditer(r"`+", text)), default=0))
+    return fence + "\n" + text + "\n" + fence
+
+
+def markdown(obj, local, id, model_text=None):
     # Fenced blocks are not inline tokens: the viewer's _bare_urls and vault
     # extensions skip them. Outsize every backtick run so OCR cannot close it.
     ocr = obj["ocr_text"]
-    fence = "`" * max(3, 1 + max((len(m.group()) for m in re.finditer(r"`+", ocr)), default=0))
-    literal = fence + "\n" + ocr + "\n" + fence
+    literal = fenced(ocr)
     date = f"{local.year:04d}-{local.month:02d}-{local.day:02d} {local.hour:02d}{local.minute:02d}"
     text = (f"---\nonyx_inbox_id: {id}\ncreated_at: {obj['created_at']}\n"
             f"capture_utc_offset_minutes: {obj['capture_utc_offset_minutes']}\n---\n\n# {date}\n\n"
             f"![Handwritten page](Attachments/{id}/page.png)\n\n"
             f"[Original drawing](Attachments/{id}/page.drawing)\n\n## OCR\n\n"
             + (literal if ocr else "No text recognized.") + "\n")
+    if model_text:
+        text = text.replace("\n---\n", "\ntranscribed_by: apple-on-device\n---\n", 1)
+        text = text.replace("\n## OCR\n", "\n## Text\n\n" + fenced(model_text) + "\n\n## OCR (phone)\n", 1)
     return date, text.encode("utf-8")
 
 
-def file_capture(root, id, validated):
+def file_capture(root, id, validated, *, handwriting="off"):
     obj, local, png, drawing = validated
-    date, md = markdown(obj, local, id)
+    date, md = markdown(obj, local, id, transcribe(png) if handwriting == "on-device" else None)
     with SafeTree(root) as tree:
         tree.descend("Inbox")
         tree.descend("Handwritten")
@@ -462,7 +470,7 @@ def drain(*, config, store, keys, roots, data_dir, enabled=None):
                         reason = str(exc)
                     else:
                         try:
-                            file_capture(root, id, validated)
+                            file_capture(root, id, validated, handwriting=config.handwriting)
                         except OSError:
                             continue  # partial/foreign paths require review; never overwrite
                 journal.state["records"][record] = {"sha": digest, "state": "rejected" if reason else "filed", "reason": reason}
@@ -478,3 +486,95 @@ def drain(*, config, store, keys, roots, data_dir, enabled=None):
                 break
     finally:
         journal.tree.close()
+
+
+def _read_safe(tree, name, limit):
+    tree.check()
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=tree.fd)
+    try:
+        tree.verify_file(tree.fd, name, fd, 1)
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            body = f.read(limit + 1)
+        if len(body) > limit:
+            raise ValueError("inbox file too large")
+        tree.check()
+        tree.verify_file(tree.fd, name, fd, 1)
+        return body, os.fstat(fd)
+    finally:
+        os.close(fd)
+
+
+def retext(root, note):
+    """Explicit local rewrite. Caller holds publisher state.lock; never follows links."""
+    folder = Path(os.path.abspath(root)) / "Inbox" / "Handwritten"
+    note = Path(os.path.abspath(note))
+    if note.parent != folder or note.suffix != ".md":
+        raise ValueError("note must be directly inside Inbox/Handwritten")
+    with SafeTree(folder) as tree:
+        original, identity = _read_safe(tree, note.name, MIB)
+        text = original.decode("utf-8")
+        front = re.match(r"\A---\n(.*?)\n---\n", text, re.S)
+        if front is None:
+            raise ValueError("missing inbox frontmatter")
+        ids = re.findall(r"^onyx_inbox_id: (.*)$", front[1], re.M)
+        if len(ids) != 1 or not ID_RE.fullmatch(ids[0]):
+            raise ValueError("invalid inbox id")
+        id = ids[0]
+        # Only headings outside literal fences delimit generated sections.
+        headings, offset, fence = {}, front.end(), None
+        for line in text[front.end():].splitlines(keepends=True):
+            if fence is not None:
+                if line.rstrip("\n") == fence:
+                    fence = None
+            elif re.fullmatch(r"`{3,}\n?", line):
+                fence = line.rstrip("\n")
+            elif line in ("## Text\n", "## OCR\n", "## OCR (phone)\n"):
+                key = line.strip()
+                if key in headings:
+                    raise ValueError("ambiguous inbox sections")
+                headings[key] = offset
+            offset += len(line)
+        ocr_positions = [headings[k] for k in ("## OCR", "## OCR (phone)") if k in headings]
+        if len(ocr_positions) != 1 or fence is not None:
+            raise ValueError("invalid inbox sections")
+        ocr = ocr_positions[0]
+        start = headings.get("## Text", ocr)
+        if start > ocr:
+            raise ValueError("invalid inbox sections")
+        phone = text[ocr:].replace("## OCR\n", "## OCR (phone)\n", 1)
+        note_fd = tree.fd
+        tree.descend("Attachments", create=False)
+        tree.descend(id, create=False)
+        png, _ = _read_safe(tree, "page.png", 4 * MIB)
+        validate_png(png)
+        reading = transcribe(png)
+        if reading is None:
+            return False
+        prefix = text[:start]
+        # Preserve all other frontmatter, including user-added fields.
+        metadata = re.sub(r"(?m)^transcribed_by:.*(?:\n|$)", "", front[1]).rstrip("\n")
+        prefix = "---\n" + metadata + "\ntranscribed_by: apple-on-device\n---\n" + prefix[front.end():]
+        updated = (prefix + "## Text\n\n" + fenced(reading) + "\n\n" + phone).encode("utf-8")
+        tree.check()
+        # Return to the pinned note directory without reopening any path component.
+        tree.handles.pop()
+        os.close(tree.edges.pop()[2])
+        tree.handles.pop()
+        os.close(tree.edges.pop()[2])
+        tmp = ".retext-" + uuid.uuid4().hex + ".tmp"
+        try:
+            staged = tree.write(tmp, updated, retain=True)
+            current, info = _read_safe(tree, note.name, MIB)
+            if (current != original or SafeTree.identity(info) != SafeTree.identity(identity)
+                    or info.st_mtime_ns != identity.st_mtime_ns):
+                raise OSError("inbox note changed")
+            tree.check()
+            tree.verify_file(note_fd, tmp, staged, 1)
+            os.replace(tmp, note.name, src_dir_fd=note_fd, dst_dir_fd=note_fd)
+            tree.verify_file(note_fd, note.name, staged, 1)
+            os.fsync(note_fd)
+            tree.check()
+        except BaseException:
+            tree.rollback()
+            raise
+        return True
