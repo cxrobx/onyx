@@ -32,7 +32,7 @@ class MirrorConfig:
     # folder held, which reaches wider than the page it was asked on.
     chats: bool = False
     inbox: bool = False
-    handwriting: str = "on-device"
+    handwriting: str = "claude"
 
 
 def path_for(data_dir: Path | None = None) -> Path:
@@ -72,6 +72,15 @@ def _read(path: Path) -> dict | None:
         return None
 
 
+def handwriting_engine(data_dir: Path | None = None) -> str:
+    """Read the retext engine even when automatic mirroring is disabled."""
+    raw = _read(path_for(data_dir))
+    engine = raw.get("handwriting", "claude") if raw is not None else "claude"
+    if engine not in ("claude", "on-device", "off"):
+        raise ValueError("invalid handwriting setting")
+    return engine
+
+
 def load(data_dir: Path | None = None) -> MirrorConfig | None:
     """The mirror's config, or None when it is missing, unreadable, off, or names nothing to publish."""
     raw = _read(path_for(data_dir))
@@ -81,8 +90,8 @@ def load(data_dir: Path | None = None) -> MirrorConfig | None:
     exclude = _paths(raw.get("exclude", []))
     if not include or exclude is None:
         return None
-    handwriting = raw.get("handwriting", "on-device")
-    if handwriting not in ("on-device", "off"):
+    handwriting = raw.get("handwriting", "claude")
+    if handwriting not in ("claude", "on-device", "off"):
         return None
     return MirrorConfig(
         enabled=True,
@@ -102,9 +111,9 @@ def _quote(value: str) -> str:
 
 def render(*, enabled: bool, interval_minutes: int, include: tuple[str, ...] | list[str],
            exclude: tuple[str, ...] | list[str], chats: bool = False, inbox: bool = False,
-           handwriting: str = "on-device") -> str:
+           handwriting: str = "claude") -> str:
     """The file's text. Used for the setup template and to rebuild a file ``disable`` cannot edit in place."""
-    if handwriting not in ("on-device", "off"):
+    if handwriting not in ("claude", "on-device", "off"):
         raise ValueError("invalid handwriting setting")
     return (
         "# The Onyx phone mirror (docs/plans/phone-mirror.md). Nothing is published unless enabled = true.\n"
@@ -118,7 +127,7 @@ def render(*, enabled: bool, interval_minutes: int, include: tuple[str, ...] | l
         f"exclude = [{', '.join(_quote(p) for p in exclude)}]\n"
         "# Create new handwritten notes in Notes/Inbox/Handwritten only when explicitly enabled.\n"
         f"inbox = {'true' if inbox else 'false'}\n"
-        "# Read handwriting on this Mac with Apple's on-device model, or set off.\n"
+        "# Read handwriting with Claude (Apple fallback), on-device only, or off.\n"
         f"handwriting = {_quote(handwriting)}\n"
         "# Recent asks (and their answers) go to the phone only when this is true; only asks on published pages.\n"
         f"chats = {'true' if chats else 'false'}\n"
@@ -164,5 +173,5 @@ def disable(data_dir: Path | None = None) -> bool:
         _write(path, render(enabled=False, interval_minutes=_interval(raw.get("interval_minutes")),
                             include=_paths(raw.get("include")) or (), exclude=_paths(raw.get("exclude", [])) or (),
                             chats=raw.get("chats") is True, inbox=raw.get("inbox") is True,
-                            handwriting=raw.get("handwriting") if raw.get("handwriting") in ("on-device", "off") else "on-device"))
+                            handwriting=raw.get("handwriting") if raw.get("handwriting") in ("claude", "on-device", "off") else "claude"))
     return True

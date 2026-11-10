@@ -50,7 +50,7 @@ class InboxTests(unittest.TestCase):
         self.vault.mkdir()
         self.store = Store(self.base/'r2')
         self.keys = Keys.derive(bytes.fromhex(VECTOR['master_key_hex']))
-        self.config = config.MirrorConfig(True, 5, ('Notes',), (), inbox=True)
+        self.config = config.MirrorConfig(True, 5, ('Notes',), (), inbox=True, handwriting='off')
         self.secrets = secrets.MemorySecrets({secrets.MASTER_KEY: VECTOR['master_key_b64url']})
         self.obj = json.loads(VECTOR['plaintext_utf8'])
         self.id = VECTOR['id']
@@ -61,7 +61,7 @@ class InboxTests(unittest.TestCase):
         self.enable()
 
     def enable(self):
-        (self.data/'mirror.toml').write_text(config.render(enabled=True, interval_minutes=5, include=['Notes'], exclude=[], inbox=True))
+        (self.data/'mirror.toml').write_text(config.render(enabled=True, interval_minutes=5, include=['Notes'], exclude=[], inbox=True, handwriting='off'))
 
     def queue(self, obj=None, *, id=None, blob=None):
         obj = self.obj if obj is None else obj

@@ -76,7 +76,7 @@ class HandwritingTests(unittest.TestCase):
         self.assertIn(b'transcribed_by: apple-on-device\n', new)
 
     def test_setting_off_and_roundtrip(self):
-        for mode in ('off', 'on-device'):
+        for mode in ('off', 'on-device', 'claude'):
             (self.root / 'mirror.toml').write_text(config.render(enabled=True, interval_minutes=5, include=['Notes'], exclude=[], inbox=True, handwriting=mode))
             self.assertEqual(config.load(self.root).handwriting, mode)
             config.disable(self.root)
@@ -90,7 +90,7 @@ class HandwritingTests(unittest.TestCase):
             (self.root / 'mirror.toml').write_text('enabled = true\ninclude = ["Notes"]\nhandwriting = ' + value)
             self.assertIsNone(config.load(self.root))
         (self.root / 'mirror.toml').write_text('enabled = true\ninclude = ["Notes"]\ninbox = true\n')
-        self.assertEqual(config.load(self.root).handwriting, 'on-device')
+        self.assertEqual(config.load(self.root).handwriting, 'claude')
 
     def filed(self):
         inbox.file_capture(self.root, self.id, self.validated)
@@ -111,7 +111,7 @@ class HandwritingTests(unittest.TestCase):
             return 'reading'
         with patch.object(inbox, 'transcribe', side_effect=edit):
             with self.assertRaises(OSError):
-                inbox.retext(self.root, note)
+                inbox.retext(self.root, note, engine="on-device")
         self.assertEqual(note.read_text(), 'user edit')
         self.assertFalse(list(note.parent.glob('.retext-*.tmp')))
 
@@ -121,7 +121,7 @@ class HandwritingTests(unittest.TestCase):
         note.write_text(original.replace('created_at:', 'custom: preserved\ncreated_at:', 1))
         self.script('print("reading with ```` ticks")')
         for _ in range(2):
-            self.assertTrue(inbox.retext(self.root, note))
+            self.assertTrue(inbox.retext(self.root, note, engine="on-device"))
             text = note.read_text()
             self.assertEqual(text.count('## Text\n'), 1)
             self.assertIn('custom: preserved\n', text)
@@ -142,13 +142,13 @@ class HandwritingTests(unittest.TestCase):
         attachment.rename(other)
         attachment.symlink_to(other)
         with self.assertRaises(OSError):
-            inbox.retext(self.root, note)
+            inbox.retext(self.root, note, engine="on-device")
 
     def test_retext_failure_keeps_bytes(self):
         note = self.filed()
         before = note.read_bytes()
         self.script('sys.exit(2)')
-        self.assertFalse(inbox.retext(self.root, note))
+        self.assertFalse(inbox.retext(self.root, note, engine="on-device"))
         self.assertEqual(note.read_bytes(), before)
 
     def test_cli_takes_lock_and_rewrites(self):
@@ -156,7 +156,7 @@ class HandwritingTests(unittest.TestCase):
         self.script('print("reading")')
         db = Mock()
         with patch.object(cli, '_open_storage', return_value=db), patch('onyx.mirror.service.roots_from_settings', return_value={'Notes': self.root}), patch.object(cli, 'locked') as locked:
-            self.assertEqual(cli.main(['inbox-retext', str(note)], data_dir=self.root), 0)
+            self.assertEqual(cli.main(['inbox-retext', str(note), '--engine', 'on-device'], data_dir=self.root), 0)
             locked.assert_called_once_with(self.root)
-            self.assertEqual(cli.main(['inbox-retext', str(self.root / 'outside.md')], data_dir=self.root), 2)
+            self.assertEqual(cli.main(['inbox-retext', str(self.root / 'outside.md'), '--engine', 'on-device'], data_dir=self.root), 2)
         self.assertIn('## Text', note.read_text())

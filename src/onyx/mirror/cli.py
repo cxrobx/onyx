@@ -289,6 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     retext = sub.add_parser("inbox-retext", help="Transcribe an existing handwritten inbox note on this Mac.")
     retext.add_argument("note", metavar="note.md")
+    retext.add_argument("--engine", choices=("claude", "on-device"))
     sub.add_parser("inbox-setup", help="Generate upload_token in the Keychain.")
     sub.add_parser("inbox-provision", help="Pipe upload_token to Wrangler secret storage.")
     sub.add_parser("status", help="Is it on, when did it last publish, which Keychain accounts are set (names only).")
@@ -354,11 +355,12 @@ def cmd_inbox_retext(args, secrets, data_dir):
             raise MirrorNotConfigured("a primary Notes vault is required")
         with locked(data_dir):
             try:
-                changed = inbox.retext(root, Path(args.note))
+                engine = args.engine or mirror_config.handwriting_engine(data_dir)
+                changed = inbox.retext(root, Path(args.note), engine=engine)
             except (ValueError, OSError, UnicodeError):
                 _fail("refused unsafe or invalid handwritten inbox note")
                 return 2
-        _say("Transcribed on device." if changed else "No transcription available; note unchanged.")
+        _say("Transcribed." if changed else "No transcription available; note unchanged.")
         return 0 if changed else 1
     finally:
         db.close()

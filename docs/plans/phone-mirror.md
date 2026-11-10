@@ -504,26 +504,33 @@ deployment pieces, not capabilities present in today's Worker.
 
 ### Mac-side transcription
 
-With `inbox = true`, `handwriting = "on-device"` (the default) asks Apple's
-`SystemLanguageModel.default` on macOS 27+ to read the validated PNG. The bundled
-`Contents/Helpers/onyx-handwriting` receives image bytes through stdin and decodes
-them in memory. It uses only the on-device model, with no network service or
-Private Cloud Compute. `handwriting = "off"` disables this step.
+With `inbox = true`, `handwriting = "claude"` (the default) reads the validated PNG
+using `claude -p --model claude-haiku-5-5` through the same binary discovery and
+subscription-only environment as Ask. This sends the image to Claude. The PNG is
+an in-memory base64 image block on stream-json stdin, never a path or temp image.
+All tools, MCP servers, customizations and session persistence are disabled;
+the process runs from a fresh empty temporary directory. It has a 90-second
+wall-clock budget and a 64 KiB output cap. Invalid or error JSON is a failed reading.
 
-A successful reading adds `transcribed_by: apple-on-device` to frontmatter and a
-literal fenced `## Text` section; the original phone reading remains under
-`## OCR (phone)`. Fences outsize every backtick run in each reading. Unavailable
-models, refusals, errors, output over 64 KiB and a 60-second timeout leave the
-original `## OCR` format intact and do not prevent filing. The helper runs under
-the existing publisher lock, before note publication and journal commit.
+Claude failure falls back to Apple's `SystemLanguageModel.default` on macOS 27+
+through `Contents/Helpers/onyx-handwriting` (60 seconds, 64 KiB), with no network
+or Private Cloud Compute. `handwriting = "on-device"` uses only that helper;
+`handwriting = "off"` disables transcription. Values are parsed strictly.
 
-`onyx mirror inbox-retext <note.md>` explicitly retries a filed note, retaining
-its frontmatter and phone OCR. It takes the same `state.lock`, reads only the
-note's `Attachments/<onyx_inbox_id>/page.png`, refuses paths outside the vault's
-`Inbox/Handwritten` and linked components, and atomically replaces the note only
-when a new reading is available. It can be run independently of the automatic
-transcription switch. For development, `ONYX_HANDWRITING_HELPER` must name an
-absolute executable path; the bundled app otherwise uses its fixed helper path.
+Success adds `transcribed_by: claude-haiku-5-5` or `apple-on-device` to frontmatter
+and literal fenced `## Text`; the phone reading remains under `## OCR (phone)`.
+Fences outsize every backtick run. Failed readers leave the original `## OCR`
+format intact and never prevent filing. Both run under the existing publisher
+lock, before note publication and journal commit.
+
+`onyx mirror inbox-retext <note.md>` retries with the configured engine and the
+same fallback, retaining other frontmatter and phone OCR. An optional
+`--engine claude|on-device` overrides the setting (including `off`). It takes
+`state.lock`, reads only the note's `Attachments/<onyx_inbox_id>/page.png`, refuses
+paths outside `Inbox/Handwritten` and linked components, and replaces the note
+only when a reading is available and the note has not changed. For development,
+`ONYX_HANDWRITING_HELPER` must name an absolute executable path; the bundled app
+otherwise uses its fixed helper path.
 
 **Mac import and durable filing.** Run a bounded inbox drain inside the existing
 publisher cycle, after its config check and before building the outgoing mirror.

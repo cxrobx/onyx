@@ -20,7 +20,7 @@ import zlib
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .handwriting import transcribe
+from .handwriting import transcribe, transcribe_claude, CLAUDE_MODEL
 from .crypto import b64url_encode
 from .errors import MirrorCryptoError, StoreError
 from .store import ID_RE, MAX_INBOX_BODY, InboxTooLarge
@@ -300,7 +300,17 @@ def fenced(text):
     return fence + "\n" + text + "\n" + fence
 
 
-def markdown(obj, local, id, model_text=None):
+def read_handwriting(png, engine):
+    if engine == "claude":
+        reading = transcribe_claude(png)
+        if reading is not None:
+            return reading, CLAUDE_MODEL
+    if engine in ("claude", "on-device"):
+        return transcribe(png), "apple-on-device"
+    return None, None
+
+
+def markdown(obj, local, id, model_text=None, transcribed_by="apple-on-device"):
     # Fenced blocks are not inline tokens: the viewer's _bare_urls and vault
     # extensions skip them. Outsize every backtick run so OCR cannot close it.
     ocr = obj["ocr_text"]
@@ -312,14 +322,15 @@ def markdown(obj, local, id, model_text=None):
             f"[Original drawing](Attachments/{id}/page.drawing)\n\n## OCR\n\n"
             + (literal if ocr else "No text recognized.") + "\n")
     if model_text:
-        text = text.replace("\n---\n", "\ntranscribed_by: apple-on-device\n---\n", 1)
+        text = text.replace("\n---\n", f"\ntranscribed_by: {transcribed_by}\n---\n", 1)
         text = text.replace("\n## OCR\n", "\n## Text\n\n" + fenced(model_text) + "\n\n## OCR (phone)\n", 1)
     return date, text.encode("utf-8")
 
 
 def file_capture(root, id, validated, *, handwriting="off"):
     obj, local, png, drawing = validated
-    date, md = markdown(obj, local, id, transcribe(png) if handwriting == "on-device" else None)
+    reading, engine = read_handwriting(png, handwriting)
+    date, md = markdown(obj, local, id, reading, engine)
     with SafeTree(root) as tree:
         tree.descend("Inbox")
         tree.descend("Handwritten")
@@ -504,7 +515,7 @@ def _read_safe(tree, name, limit):
         os.close(fd)
 
 
-def retext(root, note):
+def retext(root, note, *, engine="claude"):
     """Explicit local rewrite. Caller holds publisher state.lock; never follows links."""
     folder = Path(os.path.abspath(root)) / "Inbox" / "Handwritten"
     note = Path(os.path.abspath(note))
@@ -547,13 +558,13 @@ def retext(root, note):
         tree.descend(id, create=False)
         png, _ = _read_safe(tree, "page.png", 4 * MIB)
         validate_png(png)
-        reading = transcribe(png)
+        reading, transcribed_by = read_handwriting(png, engine)
         if reading is None:
             return False
         prefix = text[:start]
         # Preserve all other frontmatter, including user-added fields.
         metadata = re.sub(r"(?m)^transcribed_by:.*(?:\n|$)", "", front[1]).rstrip("\n")
-        prefix = "---\n" + metadata + "\ntranscribed_by: apple-on-device\n---\n" + prefix[front.end():]
+        prefix = "---\n" + metadata + f"\ntranscribed_by: {transcribed_by}\n---\n" + prefix[front.end():]
         updated = (prefix + "## Text\n\n" + fenced(reading) + "\n\n" + phone).encode("utf-8")
         tree.check()
         # Return to the pinned note directory without reopening any path component.
