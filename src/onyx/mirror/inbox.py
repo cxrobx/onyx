@@ -1,6 +1,12 @@
-"""Append-only handwritten imports. Called only under the publisher/wipe lock.
+"""Handwritten imports. Called only under the publisher/wipe lock.
 
-No phone string becomes a path: only a verified HMAC id and a parsed date do.
+A capture creates a new note. A later revision of the same phone note (v2) may
+replace only the note and attachments this journal records filing for it, and
+only while they are unchanged since; otherwise it is filed as a new note.
+
+No phone string becomes a path except the phone folder name, and only after
+`sanitize_folder` reduces it to one ordinary name (or none); otherwise only a
+verified HMAC id and a parsed date do.
 The build-cut journal deliberately has no prepared reservations: an interrupted
 unrecorded commit leaves a conflicting attachment directory for local review.
 It is never reused and can never cause a second note for that capture.
@@ -15,6 +21,7 @@ import re
 import shutil
 import stat
 import struct
+import unicodedata
 import uuid
 import zlib
 from datetime import datetime, timedelta
@@ -29,6 +36,34 @@ MIB = 1024 * 1024
 FREE_FLOOR = 1024 * MIB
 MAX_PLAIN = 7 * MIB
 FIELDS = {"v", "kind", "capture_id", "created_at", "capture_utc_offset_minutes", "ocr_text", "png", "drawing"}
+# v2 is a revision of a phone library note: the same capture_id, a revision
+# number and the phone folder's name. Both travel only inside the sealed payload.
+FIELDS_V2 = FIELDS | {"revision", "folder"}
+MAX_REVISION = 1_000_000
+MAX_FOLDER_BYTES = 255
+NOTE_NAME_RE = re.compile(r"\d{4}-\d\d-\d\d \d{4}(?: \(\d{1,6}\))?\.md")
+
+
+def upload_name(capture, revision=1):
+    """The HMAC name of one upload: revision 1 keeps Inbox v1's name."""
+    return "inbox:" + capture if revision == 1 else f"inbox:{capture}:{revision}"
+
+
+def sanitize_folder(name):
+    """One vault folder name under Inbox/Handwritten, or "" for Handwritten itself.
+
+    Anything that is not plainly a single ordinary name falls back to "":
+    separators, control or format characters, a leading dot, dot names, a name
+    that would collide with the shared Attachments folder, or an oversize name.
+    """
+    if not isinstance(name, str):
+        return ""
+    name = unicodedata.normalize("NFC", name).strip()
+    if (not name or name.startswith((".", "~")) or name.casefold() == "attachments"
+            or len(name.encode("utf-8")) > MAX_FOLDER_BYTES
+            or any(c in "/\\:" or unicodedata.category(c) in ("Cc", "Cf", "Cs", "Co", "Zl", "Zp") for c in name)):
+        return ""
+    return name
 
 
 class Invalid(ValueError):
@@ -150,14 +185,20 @@ def validate(plaintext, id, keys):
     try:
         obj = json.loads(plaintext.decode("utf-8"), object_pairs_hook=_pairs,
                          parse_constant=lambda _: (_ for _ in ()).throw(Invalid("schema")))
-        if not isinstance(obj, dict) or set(obj) != FIELDS:
+        if not isinstance(obj, dict) or type(obj.get("v")) is not int:
             raise Invalid("schema")
-        if type(obj["v"]) is not int or obj["v"] != 1 or obj["kind"] != "handwritten":
+        if set(obj) != {1: FIELDS, 2: FIELDS_V2}.get(obj["v"]) or obj["kind"] != "handwritten":
             raise Invalid("schema")
+        revision = 1
+        if obj["v"] == 2:
+            revision, folder = obj["revision"], obj["folder"]
+            if (type(revision) is not int or not 1 <= revision <= MAX_REVISION
+                    or not isinstance(folder, str) or len(folder.encode("utf-8")) > 4 * MAX_FOLDER_BYTES):
+                raise Invalid("schema")
         capture = obj["capture_id"]
         if not isinstance(capture, str) or str(uuid.UUID(capture)) != capture:
             raise Invalid("schema")
-        if keys.ident("inbox:" + capture) != id:
+        if keys.ident(upload_name(capture, revision)) != id:
             raise Invalid("hmac")
         when = obj["created_at"]
         if not isinstance(when, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", when):
@@ -316,7 +357,9 @@ def markdown(obj, local, id, model_text=None, transcribed_by="apple-on-device"):
     ocr = obj["ocr_text"]
     literal = fenced(ocr)
     date = f"{local.year:04d}-{local.month:02d}-{local.day:02d} {local.hour:02d}{local.minute:02d}"
-    text = (f"---\nonyx_inbox_id: {id}\ncreated_at: {obj['created_at']}\n"
+    revision = obj.get("revision", 1)
+    text = (f"---\nonyx_inbox_id: {id}\n" + (f"onyx_revision: {revision}\n" if revision > 1 else "")
+            + f"created_at: {obj['created_at']}\n"
             f"capture_utc_offset_minutes: {obj['capture_utc_offset_minutes']}\n---\n\n# {date}\n\n"
             f"![Handwritten page](Attachments/{id}/page.png)\n\n"
             f"[Original drawing](Attachments/{id}/page.drawing)\n\n## OCR\n\n"
@@ -327,16 +370,56 @@ def markdown(obj, local, id, model_text=None, transcribed_by="apple-on-device"):
     return date, text.encode("utf-8")
 
 
-def file_capture(root, id, validated, *, handwriting="off"):
+def _sha(body):
+    return hashlib.sha256(body).hexdigest()
+
+
+class _Stale(Exception):
+    """The recorded note is no longer the one the Mac wrote: never write over it."""
+
+
+def _note_folder(tree, folder, *, create=True):
+    tree.descend("Inbox", create=create)
+    tree.descend("Handwritten", create=create)
+    if folder:
+        tree.descend(folder, create=create)
+    return tree.fd
+
+
+def file_capture(root, id, validated, *, handwriting="off", stable=None, prior=None):
+    """File one validated upload; returns the journal record of where its note now lives.
+
+    Without a usable `prior` record this creates a new note exactly as Inbox v1
+    did, inside the payload's sanitized folder. With one, a newer revision
+    replaces that note and its two attachments in place, and moves them together
+    when the folder changed. An older or equal revision changes nothing. A note
+    edited, moved or removed in the vault is kept as it is; the revision becomes
+    a new note beside it.
+    """
     obj, local, png, drawing = validated
+    revision = obj.get("revision", 1)
+    folder = sanitize_folder(obj.get("folder", ""))
+    stable = stable or id
+    if prior is not None and revision <= prior["rev"]:
+        return prior  # a late older revision never undoes a newer one
     reading, engine = read_handwriting(png, handwriting)
-    date, md = markdown(obj, local, id, reading, engine)
+    if prior is not None:
+        try:
+            return _update(root, validated, prior, folder, reading, engine)
+        except _Stale:
+            pass
+    # Revision 1 keeps v1's attachment name; any other new note gets its upload's
+    # own id, so it can never meet an earlier revision's directory.
+    return _create(root, validated, folder, stable if revision == 1 else id, reading, engine)
+
+
+def _create(root, validated, folder, attach, reading, engine):
+    obj, local, png, drawing = validated
+    date, md = markdown(obj, local, attach, reading, engine)
     with SafeTree(root) as tree:
-        tree.descend("Inbox")
-        tree.descend("Handwritten")
-        note_fd = tree.fd
+        note_fd = _note_folder(tree, folder)
         tree.descend("Attachments")
-        tree.descend(id, exclusive=True)  # never appropriate a foreign/partial directory
+        tree.descend(attach, exclusive=True)  # never appropriate a foreign/partial directory
         try:
             tree.write("page.png", png)
             tree.write("page.drawing", drawing)
@@ -361,15 +444,113 @@ def file_capture(root, id, validated, *, handwriting="off"):
                 os.unlink("note.part", dir_fd=tree.fd)
                 tree.check()
                 tree.verify_file(note_fd, name, staged, 1)
-                return
+                return {"folder": folder, "name": name, "attach": attach, "sha": _sha(md),
+                        "rev": obj.get("revision", 1)}
             raise OSError("inbox minute exhausted")
         except BaseException:
             tree.rollback()
             raise
 
 
+def _replaceable(dir_fd, name):
+    """An existing target must be a plain, singly linked file; a missing one is fine."""
+    try:
+        info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise OSError("inbox linked target refused")
+
+
+def _update(root, validated, prior, folder, reading, engine):
+    obj, local, png, drawing = validated
+    attach = prior["attach"]
+    date, md = markdown(obj, local, attach, reading, engine)
+    with SafeTree(root) as tree:
+        try:
+            note_fd = _note_folder(tree, prior["folder"], create=False)
+            original, identity = _read_safe(tree, prior["name"], MIB)
+            if _sha(original) != prior["sha"]:
+                raise _Stale()
+            tree.descend("Attachments", create=False)
+            tree.descend(attach, create=False)
+        except (OSError, ValueError):
+            # Missing, replaced or linked: the new note is filed with every create check.
+            raise _Stale() from None
+        attachments_fd, attach_fd = tree.handles[-2], tree.fd
+        token = uuid.uuid4().hex
+        try:
+            # Stage all three files first, so the replacement itself is three renames.
+            staged = [(name, tree.write(f".{name}-{token}.tmp", body, retain=True))
+                      for name, body in (("page.png", png), ("page.drawing", drawing), ("note.md", md))]
+            current, info = _read_safe(tree, prior["name"], MIB, dir_fd=note_fd)
+            if (current != original or SafeTree.identity(info) != SafeTree.identity(identity)
+                    or info.st_mtime_ns != identity.st_mtime_ns):
+                raise OSError("inbox note changed")
+            for name, fd in staged:
+                tmp = f".{name}-{token}.tmp"
+                target_fd, target = (note_fd, prior["name"]) if name == "note.md" else (attach_fd, name)
+                tree.check()
+                tree.verify_file(attach_fd, tmp, fd, 1)
+                _replaceable(target_fd, target)
+                os.replace(tmp, target, src_dir_fd=attach_fd, dst_dir_fd=target_fd)
+                tree.verify_file(target_fd, target, fd, 1)
+            os.fsync(attach_fd)
+            os.fsync(note_fd)
+        except BaseException:
+            tree.rollback()
+            raise
+        name, where = prior["name"], prior["folder"]
+        if folder != where:
+            try:
+                name, where = _move(root, tree, note_fd, attachments_fd, attach, name, date, folder), folder
+            except OSError:
+                pass  # updated where it is; the next revision tries the move again
+    return {"folder": where, "name": name, "attach": attach, "sha": _sha(md), "rev": obj.get("revision", 1)}
+
+
+def _move(root, tree, old_fd, old_attachments_fd, attach, old_name, date, folder):
+    """Carry a note and its attachment directory to another folder; never over anything."""
+    with SafeTree(root) as target:
+        new_fd = _note_folder(target, folder)
+        target.descend("Attachments")
+        new_attachments_fd = target.fd
+        try:
+            os.stat(attach, dir_fd=new_attachments_fd, follow_symlinks=False)
+            raise OSError("inbox attachment conflict")
+        except FileNotFoundError:
+            pass
+        tree.check()
+        target.check()
+        os.rename(attach, attach, src_dir_fd=old_attachments_fd, dst_dir_fd=new_attachments_fd)
+        try:
+            for n in range(1, 100001):
+                name = date + (f" ({n})" if n > 1 else "") + ".md"
+                try:
+                    os.link(old_name, name, src_dir_fd=old_fd, dst_dir_fd=new_fd, follow_symlinks=False)
+                except FileExistsError:
+                    continue
+                moved = os.stat(name, dir_fd=new_fd, follow_symlinks=False)
+                left = os.stat(old_name, dir_fd=old_fd, follow_symlinks=False)
+                if (not stat.S_ISREG(moved.st_mode) or moved.st_nlink != 2
+                        or SafeTree.identity(moved) != SafeTree.identity(left)):
+                    os.unlink(name, dir_fd=new_fd)
+                    raise OSError("inbox note changed")
+                os.unlink(old_name, dir_fd=old_fd)
+                os.fsync(new_fd)
+                os.fsync(old_fd)
+                os.fsync(new_attachments_fd)
+                os.fsync(old_attachments_fd)
+                return name
+            raise OSError("inbox minute exhausted")
+        except BaseException:
+            os.rename(attach, attach, src_dir_fd=new_attachments_fd, dst_dir_fd=old_attachments_fd)
+            raise
+
+
 class Journal:
-    """One private, atomic JSON journal: ids/hashes/status only; never payloads."""
+    """One private, atomic JSON journal: ids/hashes/status and where each phone
+    note was filed; never payloads."""
     def __init__(self, data_dir):
         self.tree = SafeTree(data_dir)
         try:
@@ -384,9 +565,20 @@ class Journal:
                     raise OSError("inbox journal linked")
                 self.state = json.load(f, object_pairs_hook=_pairs)
             if (not isinstance(self.state, dict) or self.state.get("v") != 1
-                    or set(self.state) != {"v", "records", "cursors"}
-                    or not isinstance(self.state["records"], dict) or not isinstance(self.state["cursors"], dict)):
+                    or set(self.state) not in ({"v", "records", "cursors"}, {"v", "records", "cursors", "notes"})
+                    or not isinstance(self.state["records"], dict) or not isinstance(self.state["cursors"], dict)
+                    or not isinstance(self.state.get("notes", {}), dict)):
                 raise ValueError()
+            for key, row in self.state.get("notes", {}).items():
+                # Where each phone note was filed: local paths, never note bodies.
+                if (not ID_RE.fullmatch(key) or not isinstance(row, dict)
+                        or set(row) != {"folder", "name", "attach", "sha", "rev"}
+                        or not isinstance(row["folder"], str) or sanitize_folder(row["folder"]) != row["folder"]
+                        or not isinstance(row["name"], str) or not NOTE_NAME_RE.fullmatch(row["name"])
+                        or not isinstance(row["attach"], str) or not ID_RE.fullmatch(row["attach"])
+                        or not isinstance(row["sha"], str) or not ID_RE.fullmatch(row["sha"])
+                        or type(row["rev"]) is not int or not 1 <= row["rev"] <= MAX_REVISION):
+                    raise ValueError()
             for key, row in self.state["records"].items():
                 if (not ID_RE.fullmatch(key) or not isinstance(row, dict) or set(row) != {"sha", "state", "reason"}
                         or not ID_RE.fullmatch(row["sha"]) or row["state"] not in ("filed", "rejected")
@@ -398,6 +590,15 @@ class Journal:
         except BaseException:
             self.tree.close()
             raise
+
+    def note_replaced(self, old_sha, new_sha):
+        """Follow an explicit local rewrite of a note this journal placed."""
+        changed = False
+        for row in self.state.get("notes", {}).values():
+            if row["sha"] == old_sha:
+                row["sha"], changed = new_sha, True
+        if changed:
+            self.save()
 
     def save(self):
         tree = self.tree
@@ -480,8 +681,12 @@ def drain(*, config, store, keys, roots, data_dir, enabled=None):
                     except Invalid as exc:
                         reason = str(exc)
                     else:
+                        stable = keys.ident(upload_name(validated[0]["capture_id"]))
+                        notes = journal.state.setdefault("notes", {})
+                        note_key = hashlib.sha256((namespace + stable).encode()).hexdigest()
                         try:
-                            file_capture(root, id, validated, handwriting=config.handwriting)
+                            notes[note_key] = file_capture(root, id, validated, handwriting=config.handwriting,
+                                                           stable=stable, prior=notes.get(note_key))
                         except OSError:
                             continue  # partial/foreign paths require review; never overwrite
                 journal.state["records"][record] = {"sha": digest, "state": "rejected" if reason else "filed", "reason": reason}
@@ -499,29 +704,36 @@ def drain(*, config, store, keys, roots, data_dir, enabled=None):
         journal.tree.close()
 
 
-def _read_safe(tree, name, limit):
+def _read_safe(tree, name, limit, dir_fd=None):
+    dir_fd = tree.fd if dir_fd is None else dir_fd
     tree.check()
-    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=tree.fd)
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     try:
-        tree.verify_file(tree.fd, name, fd, 1)
+        tree.verify_file(dir_fd, name, fd, 1)
         with os.fdopen(fd, "rb", closefd=False) as f:
             body = f.read(limit + 1)
         if len(body) > limit:
             raise ValueError("inbox file too large")
         tree.check()
-        tree.verify_file(tree.fd, name, fd, 1)
+        tree.verify_file(dir_fd, name, fd, 1)
         return body, os.fstat(fd)
     finally:
         os.close(fd)
 
 
-def retext(root, note, *, engine="claude"):
-    """Explicit local rewrite. Caller holds publisher state.lock; never follows links."""
+def retext(root, note, *, engine="claude", on_replaced=None):
+    """Explicit local rewrite. Caller holds publisher state.lock; never follows links.
+
+    `on_replaced(old_sha, new_sha)` lets the caller keep the import journal's
+    record of the note current, so a later phone revision still updates it.
+    """
     folder = Path(os.path.abspath(root)) / "Inbox" / "Handwritten"
     note = Path(os.path.abspath(note))
-    if note.parent != folder or note.suffix != ".md":
-        raise ValueError("note must be directly inside Inbox/Handwritten")
-    with SafeTree(folder) as tree:
+    inside = note.parent == folder or (note.parent.parent == folder
+                                       and sanitize_folder(note.parent.name) == note.parent.name)
+    if not inside or note.suffix != ".md":
+        raise ValueError("note must be inside Inbox/Handwritten or one of its folders")
+    with SafeTree(note.parent) as tree:
         original, identity = _read_safe(tree, note.name, MIB)
         text = original.decode("utf-8")
         front = re.match(r"\A---\n(.*?)\n---\n", text, re.S)
@@ -588,4 +800,6 @@ def retext(root, note, *, engine="claude"):
         except BaseException:
             tree.rollback()
             raise
+        if on_replaced is not None:
+            on_replaced(_sha(original), _sha(updated))
         return True

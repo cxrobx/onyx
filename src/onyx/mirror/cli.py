@@ -356,10 +356,21 @@ def cmd_inbox_retext(args, secrets, data_dir):
         with locked(data_dir):
             try:
                 engine = args.engine or mirror_config.handwriting_engine(data_dir)
-                changed = inbox.retext(root, Path(args.note), engine=engine)
+                replaced = []
+                changed = inbox.retext(root, Path(args.note), engine=engine,
+                                       on_replaced=lambda *shas: replaced.append(shas))
             except (ValueError, OSError, UnicodeError):
                 _fail("refused unsafe or invalid handwritten inbox note")
                 return 2
+            for old_sha, new_sha in replaced:
+                try:
+                    journal = inbox.Journal(data_dir)
+                    try:
+                        journal.note_replaced(old_sha, new_sha)
+                    finally:
+                        journal.tree.close()
+                except (ValueError, OSError):
+                    pass  # the note is rewritten; a later revision then files beside it
         _say("Transcribed." if changed else "No transcription available; note unchanged.")
         return 0 if changed else 1
     finally:

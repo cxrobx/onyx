@@ -150,8 +150,14 @@ settings, diagnostics, logs or reports. No endpoint, bucket or token is ever
 tracked. The Worker serves authenticated `GET`/`HEAD /o/<id>` with the read token.
 A separate, explicitly paired upload token permits only encrypted `PUT /in/<id>`.
 With every existing gate plus `inbox = true`, the Mac may create a new handwritten
-note and its attachments only under the primary Notes vault's `Inbox/Handwritten`;
-it never replaces existing files or writes through linked folders. This is a
+note and its attachments only under the primary Notes vault's `Inbox/Handwritten`
+(or one folder inside it, named by the sealed payload and reduced by
+`inbox.sanitize_folder` to a single ordinary name, else none); it never writes
+through linked folders. The one replacement: a newer revision of a phone note
+(payload v2) replaces, and may move between those folders, only the note and two
+attachments the import journal records filing for it, and only while the note is
+byte-identical to what the Mac wrote; an edited, moved or missing note is kept and
+the revision is filed as a new note. This is a
 separate user-authorized create path, not a model write capability. Optional Mac-side handwriting transcription defaults to Claude Haiku via the signed-in
 Claude Code CLI, with no tools, MCP servers or session persistence. Image bytes
 are sent over stdin, never as a file path. Failure falls back to Apple's on-device
@@ -160,7 +166,7 @@ without Private Cloud Compute. `handwriting = "on-device"` selects only Apple;
 `handwriting = "off"` disables automatic transcription. Success adds literal fenced `## Text` and
 `## OCR (phone)` sections; failure preserves the original `## OCR` format.
 The explicit `onyx mirror inbox-retext <note.md>` rewrite takes `state.lock` and
-stays inside `Inbox/Handwritten` with the same no-follow discipline. Everything
+stays inside `Inbox/Handwritten` (or one of its folders) with the same no-follow discipline. Everything
 outside those two Worker capabilities gets 404.
 → `test_mirror_is_inert_without_its_config`,
 `test_mirror_publishes_only_included_folders`,
@@ -173,7 +179,7 @@ outside those two Worker capabilities gets 404.
 `test_mirror_crypto_matches_the_shared_vectors`,
 `test_mirror_chats_stay_home_without_the_switch`,
 `test_mirror_publishes_only_completed_asks_on_published_pages`,
-`test_mirror_answers_cannot_run_script`, and the Worker's
+`test_mirror_answers_cannot_run_script`, `tests/test_mirror_inbox_library.py`, and the Worker's
 `node --test` in `integrations/mirror-worker`
 
 **Subscription-only execution.** Claude runs through a signed-in claude.ai

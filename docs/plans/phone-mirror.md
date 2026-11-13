@@ -864,3 +864,46 @@ listed here is built as specified.
 - **Read-back** is just the ordinary publication of the new `.md` and its PNG.
 - **Tests**: keep the invariant names above for what is built. Drop the tests
   for the parts cut here.
+
+### Inbox v2: the phone library, revisions and folders (2026-11-13)
+
+Chris decided the phone keeps every handwritten note in a local library instead of
+deleting it after upload. Notes reopen and can be re-inked; each re-save (and each
+move to another phone folder) is a new **revision** of the same note. This
+supersedes "later changes become a new save, never a revision" above. Where this
+section and the ones above disagree, this one wins.
+
+- **Library on the phone.** Drawing, page PNG, thumbnail, title, dates, folder and
+  upload state live in the app's Application Support (`ink-library/`), complete
+  file protection, excluded from backup (the Mac's vault is the copy). The outbox
+  stays transport only: sealed bytes, removed after 201/204. Unpairing removes the
+  outbox, not the library; after pairing again, unsent revisions are sealed under
+  the new key. Delete is explicit, confirmed, and phone-only.
+- **Payload v2** is v1's fields plus `revision` (integer 1–1,000,000) and `folder`
+  (the phone folder's name, string, at most 1,020 UTF-8 bytes, `""` for none). Both
+  travel only inside the sealed payload. `capture_id` is the note's stable id and
+  `created_at` its first capture time. A revision-1 note with no folder is still
+  sent as v1, byte-compatible with the build above.
+- **Object id per revision.** Revision 1 keeps v1's name, `inbox:<capture_id>`;
+  revision n > 1 is `inbox:<capture_id>:<n>`. The Worker is unchanged: each
+  revision is a new id, so first-bytes-win still holds per object.
+- **Folders on the Mac.** `inbox.sanitize_folder` reduces the name to one ordinary
+  folder name: NFC, trimmed, no `/`, `\` or `:`, no control/format/separator
+  characters, no leading `.` or `~`, not `Attachments`, at most 255 bytes. Anything
+  else files into `Inbox/Handwritten` itself. A folder's notes and their
+  `Attachments/<id>/` live together in `Inbox/Handwritten/<folder>/`.
+- **Revisions update in place.** The journal gains `notes`, keyed by a hash of the
+  destination namespace and the note's revision-1 id, holding only where its note
+  went: folder, file name, attachment directory, the SHA-256 of the Markdown the Mac
+  wrote, and the revision. A newer revision re-transcribes, then replaces
+  `page.png`, `page.drawing` and the note (staged, then renamed over plain,
+  singly linked files) while the note is byte-identical to that hash. A changed
+  folder then moves the attachment directory and links the note into the new
+  folder under the next free name, never over anything. An older or equal revision
+  changes nothing. A note edited, moved or removed in the vault is never touched:
+  the revision is filed as a new note with its own upload id as its attachment
+  directory, and the journal follows that note from then on. `inbox-retext` keeps
+  the recorded hash current. Revision notes carry `onyx_revision: <n>` in their
+  frontmatter.
+- **Legacy.** v1 payloads drain exactly as before, and are recorded as revision 1
+  so a later revision of a migrated phone note updates them.
