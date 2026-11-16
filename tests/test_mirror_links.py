@@ -54,3 +54,18 @@ class MirrorLinkTests(unittest.TestCase):
                 result = cli.main(["link", "Artifacts/Excluded.html"], secrets=secrets, data_dir=root)
             self.assertEqual(result, 2)
             self.assertEqual(out.getvalue(), "")
+
+    def test_separate_link_host_does_not_change_or_require_pairing_secrets(self):
+        import tempfile
+        from pathlib import Path
+        from onyx.mirror.links import configured_base
+        class NoSecrets:
+            def get(self, _): raise AssertionError("link override must not read credentials")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "artifact-links.toml"
+            config.write_text('base_url = "https://links.test"\n')
+            self.assertEqual(configured_base(root, NoSecrets()), "https://links.test")
+            for content in ['base_url = "http://links.test"', 'base_url = 42', 'broken', 'other = "https://links.test"']:
+                config.write_text(content)
+                with self.assertRaises(MirrorNotConfigured): configured_base(root, NoSecrets())

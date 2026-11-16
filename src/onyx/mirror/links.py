@@ -3,10 +3,27 @@ from __future__ import annotations
 
 import json
 import re
+import tomllib
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from .crypto import inflate_raw
 from .errors import MirrorNotConfigured
+
+
+def configured_base(data_dir: Path, secrets) -> str:
+    """A separate public link host can change without re-pairing the private mirror."""
+    path = data_dir / "artifact-links.toml"
+    if path.exists():
+        try:
+            base = tomllib.loads(path.read_text(encoding="utf-8"))["base_url"]
+        except (OSError, ValueError, KeyError):
+            raise MirrorNotConfigured("artifact-links.toml needs a valid base_url") from None
+    else:
+        base = secrets.get("worker_url")
+    if not isinstance(base, str) or not base:
+        raise MirrorNotConfigured("configure an artifact link host or the phone mirror first")
+    return "https://" + link_host(base)
 
 
 def link_host(base: str) -> str:

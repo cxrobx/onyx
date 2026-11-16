@@ -38,13 +38,39 @@ resources, no referrer, no indexing, and no caching. Do not put an artifact's
 content or credentials in either public route. With `LINK_APP_ID` absent these
 routes return 404, as before.
 
+An optional `artifact-links.toml` in the Mac's Onyx data directory selects a
+separate public link host with `base_url = "https://links.example.com"`. The CLI
+and iOS build read the same setting; without it they use the mirror host. Changing
+this setting does not modify the encrypted mirror endpoint, credentials or pairing.
+Attach the public hostname to the existing Worker before requesting its association.
+
 In the private iOS checkout, run `scripts/configure-links.py`, then
-`xcodegen generate`. This reads only the existing mirror host and writes it to
+`xcodegen generate`. This reads only the public link host and writes it to
 an ignored xcconfig. The entitlements and Info.plist use that build setting;
 no private endpoint is tracked in this public repo. Deploy the Worker before
 installing the app, then verify Apple's association cache and the signed app's
 associated-domains entitlement. Run `OnyxMirrorUITests` for actual URL-to-reader
-navigation. A simulator test against the live host uses synthetic content only.
+navigation and direct OS dispatch, with synthetic content only. The live dispatch
+check skips only when the build uses the unconfigured `links.invalid` placeholder.
+
+### False-positive association checks
+
+Apple's CDN varies its association cache by response encoding. During initial
+setup it cached a gzip 404, even while identity requests later returned 200.
+The gzip failure reached native URLSession and swcd, so curl's default 200 was a
+false positive. A clean simulator install reproduced it; a new link hostname
+verified before app registration fixed direct opening. There is no CDN purge API.
+
+Before installation, run:
+
+```bash
+python3 scripts/verify-artifact-links.py https://links.example.com --app-id TEAM123456.com.example.onyx
+```
+
+It validates the app id and `/open/*` pattern at both the origin and Apple's CDN,
+with both identity and gzip requests. Preserve this check when reusing the pattern.
+Old links can still use their scheme fallback after a public-host change; generate
+fresh links for direct opening on the newly configured hostname.
 
 ## Current limits
 

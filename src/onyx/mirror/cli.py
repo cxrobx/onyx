@@ -211,7 +211,7 @@ def cmd_publish(args, secrets, data_dir) -> int:
 
 def cmd_link(args, secrets, data_dir) -> int:
     from .crypto import Keys
-    from .links import page_link
+    from .links import configured_base, page_link
     from .publish import sealed_index_path
 
     if mirror_config.load(data_dir) is None:
@@ -223,8 +223,8 @@ def cmd_link(args, secrets, data_dir) -> int:
         if result:
             return result
     master = secrets.get(keychain.MASTER_KEY)
-    base = secrets.get(keychain.WORKER_URL)
-    if not master or not base:
+    base = configured_base(data_dir, secrets)
+    if not master:
         raise MirrorNotConfigured("the phone mirror is not paired/configured")
     path = sealed_index_path(data_dir, _r2(secrets).destination)
     if not path.is_file():
