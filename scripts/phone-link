@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Produce one HTTPS link on stdout; --publish sends progress to stderr.
+set -euo pipefail
+root="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+exec uv run --no-project --with-editable "${root}[mirror]" python -m onyx mirror link "$@"

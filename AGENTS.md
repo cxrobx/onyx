@@ -167,7 +167,10 @@ without Private Cloud Compute. `handwriting = "on-device"` selects only Apple;
 `## OCR (phone)` sections; failure preserves the original `## OCR` format.
 The explicit `onyx mirror inbox-retext <note.md>` rewrite takes `state.lock` and
 stays inside `Inbox/Handwritten` (or one of its folders) with the same no-follow discipline. Everything
-outside those two Worker capabilities gets 404.
+outside those two Worker capabilities gets 404, except the optional public link
+metadata (`LINK_APP_ID`): the Apple association file and `/open/<id>` fallback
+(`docs/artifact-links.md`). Those routes never touch the bucket, expose page
+metadata or distinguish existing ids from missing ones.
 → `test_mirror_is_inert_without_its_config`,
 `test_mirror_publishes_only_included_folders`,
 `test_mirror_uploads_only_assets_a_page_references`,

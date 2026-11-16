@@ -102,3 +102,10 @@ npm test
 
 Runs `node --test` against an in-memory fake of the R2 bucket. No dependencies,
 no network, nothing deployed.
+
+## Optional artifact links
+
+Set the non-secret `LINK_APP_ID` Worker variable to the signed iOS application
+identifier to enable the public Apple app association and generic `/open/<id>`
+fallback. They never access R2 and never disclose whether an id exists. Without
+this variable both routes remain 404. See [artifact links](../../docs/artifact-links.md).

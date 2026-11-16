@@ -2,6 +2,8 @@
 // The two bearer capabilities never cross namespaces. No keys or plaintext here.
 // See docs/plans/phone-mirror.md, including the Inbox v1 build cut.
 
+import { linkResponse } from "./links.js";
+
 const OBJECT_PATH = /^\/o\/([0-9a-f]{64})$/;
 
 const INBOX_PATH = /^\/in\/([0-9a-f]{64})$/;
@@ -139,6 +141,8 @@ async function upload(request, env, id) {
 }
 
 export async function handle(request, env) {
+  const link = linkResponse(request, env);
+  if (link) return link;
   // The header a client sends is trimmed by the runtime, so a secret saved with
   // a trailing newline would never match; trimming it here removes that trap.
   const expected = typeof env.READ_TOKEN === "string" ? env.READ_TOKEN.trim() : "";

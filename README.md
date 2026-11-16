@@ -92,6 +92,7 @@ Three actions on any selection (or on a whole page when nothing is selected):
 | [docs/install.md](docs/install.md) | Building the app from source, what the launcher does, running from a checkout, running headless, CLI options |
 | [docs/reader.md](docs/reader.md) | Using the reader, Vault mode, Artifacts, supported documents, opening a document by URL |
 | [docs/integrations.md](docs/integrations.md) | Finder, the macOS Services, the Alfred workflow and its `onx`/`onxc` search, the Obsidian plugin |
+| [docs/artifact-links.md](docs/artifact-links.md) | Personal iPhone artifact links from T3 Code, link generation and deployment |
 | [docs/storage.md](docs/storage.md) | Library, the database and what it saves, context roots, trusted roots |
 | [docs/security.md](docs/security.md) | The security model of the local service |
 | [docs/development.md](docs/development.md) | Test and build commands, release signing and notarization, project layout |

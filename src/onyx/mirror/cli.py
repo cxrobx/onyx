@@ -209,6 +209,30 @@ def cmd_publish(args, secrets, data_dir) -> int:
     return 0
 
 
+def cmd_link(args, secrets, data_dir) -> int:
+    from .crypto import Keys
+    from .links import page_link
+    from .publish import sealed_index_path
+
+    if mirror_config.load(data_dir) is None:
+        raise MirrorNotConfigured("the mirror is off")
+    if args.publish:
+        from contextlib import redirect_stdout
+        with redirect_stdout(sys.stderr):
+            result = cmd_publish(argparse.Namespace(to=None), secrets, data_dir)
+        if result:
+            return result
+    master = secrets.get(keychain.MASTER_KEY)
+    base = secrets.get(keychain.WORKER_URL)
+    if not master or not base:
+        raise MirrorNotConfigured("the phone mirror is not paired/configured")
+    path = sealed_index_path(data_dir, _r2(secrets).destination)
+    if not path.is_file():
+        raise MirrorNotConfigured("publish the mirror first")
+    _say(page_link(base, path.read_bytes(), Keys.from_b64url(master), args.path))
+    return 0
+
+
 def _cleanup_later(folder: Path) -> None:
     # Detached into its own session so it outlives this command, which is gone long before the QR is.
     subprocess.Popen(["/bin/sh", "-c", 'sleep "$1"; rm -rf -- "$2"', "sh", str(QR_LIFETIME_SECONDS), str(folder)],
@@ -286,6 +310,9 @@ def cmd_wipe(args, secrets, data_dir) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="onyx mirror", description="The phone mirror and opt-in handwritten inbox.")
     sub = parser.add_subparsers(dest="command", required=True)
+    link = sub.add_parser("link", help="Print a phone-opening HTTPS link to a published mirror path.")
+    link.add_argument("path", help="For example Artifacts/Project/guide.html (not the disk target).")
+    link.add_argument("--publish", action="store_true", help="Publish first so a new artifact is ready when tapped.")
 
     retext = sub.add_parser("inbox-retext", help="Transcribe an existing handwritten inbox note on this Mac.")
     retext.add_argument("note", metavar="note.md")
@@ -377,7 +404,7 @@ def cmd_inbox_retext(args, secrets, data_dir):
         db.close()
 
 
-COMMANDS = {"inbox-retext": cmd_inbox_retext, "inbox-setup": cmd_inbox_setup, "inbox-provision": cmd_inbox_provision,
+COMMANDS = {"link": cmd_link, "inbox-retext": cmd_inbox_retext, "inbox-setup": cmd_inbox_setup, "inbox-provision": cmd_inbox_provision,
             "status": cmd_status, "setup": cmd_setup, "publish": cmd_publish, "pair": cmd_pair,
             "stop": cmd_stop, "wipe": cmd_wipe}
 
