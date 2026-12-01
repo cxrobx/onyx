@@ -71,7 +71,7 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
         # Unset, Codex still searches a cached index, so off has to be explicit.
         for web, mode in ((True, "live"), (False, "disabled")):
             with self.subTest(web=web):
-                command = build_codex_cmd(Path("/tmp/context"), "gpt-5.6-sol", "low", web=web)
+                command = build_codex_cmd(Path("/tmp/context"), "gpt-6.2-sol", "low", web=web)
                 self.assertIn(f'web_search="{mode}"', command)
                 self.assertNotIn("--search", command)
 
@@ -244,7 +244,7 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
                 chunks = [
                     chunk
                     async for chunk in stream_codex_answer(
-                        "prompt", root, "gpt-5.6-sol", "system", effort="low"
+                        "prompt", root, "gpt-6.2-sol", "system", effort="low"
                     )
                 ]
         stream = "".join(chunks)
@@ -314,7 +314,7 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
             with patch("asyncio.create_subprocess_exec", return_value=FakeProcess(stdout)):
                 chunks = [
                     chunk
-                    async for chunk in stream_codex_answer("prompt", Path(raw), "gpt-5.6-sol", "system")
+                    async for chunk in stream_codex_answer("prompt", Path(raw), "gpt-6.2-sol", "system")
                 ]
         stream = "".join(chunks)
         self.assertIn('{"tool": "WebSearch", "status": "calling"}', stream)

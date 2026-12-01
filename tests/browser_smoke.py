@@ -161,14 +161,14 @@ class BrowserSmokeTests(unittest.TestCase):
                 "subscription": True,
                 "models": [
                     {
-                        "id": "gpt-5.6-sol",
+                        "id": "gpt-6.2-sol",
                         "label": "GPT-5.6-Sol",
                         "description": "Browser smoke model.",
                         "efforts": ["low", "medium"],
                         "default_effort": "low",
                     }
                 ],
-                "selected_model": "gpt-5.6-sol",
+                "selected_model": "gpt-6.2-sol",
                 "selected_effort": "low",
             },
         ]

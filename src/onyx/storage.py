@@ -21,11 +21,32 @@ MAX_ALLOWED_ORIGINS = 16
 MAX_EXTRA_VAULTS = 8
 _ORIGIN_RE = re.compile(r"^[a-z][a-z0-9+.-]*://[a-z0-9.-]+(:\d{1,5})?$", re.IGNORECASE)
 
+def current_model_id(model: str) -> str:
+    """Map a saved model id from a retired generation to the current model for
+    its tier, so a choice saved before the models moved keeps answering. Claude
+    aliases (``sonnet``), custom ids and current ids are returned unchanged."""
+    m = model.strip()
+    if m.startswith("gpt-5"):
+        if any(tier in m for tier in ("mini", "nano", "luna")):
+            return "gpt-6-luna"
+        if "terra" in m:
+            return "gpt-6.1-terra"
+        return "gpt-6.2-sol"
+    for family, current in (
+        ("claude-haiku-", "claude-haiku-5-5"),
+        ("claude-sonnet-", "claude-sonnet-5-5"),
+        ("claude-opus-", "claude-opus-5-5"),
+    ):
+        if m.startswith(family) and not m.startswith(current):
+            return current
+    return m
+
+
 DEFAULT_SETTINGS: dict[str, Any] = {
     "provider": "claude",
     "model": "sonnet",
     "claude_model": "sonnet",
-    "codex_model": "gpt-5.6-sol",
+    "codex_model": "gpt-6.2-sol",
     "claude_effort": "medium",
     "codex_effort": "low",
     "response_style": "concise",
@@ -282,6 +303,9 @@ class Storage:
         values.update(stored)
         if "claude_model" not in stored and isinstance(stored.get("model"), str):
             values["claude_model"] = stored["model"]
+        for key in ("claude_model", "codex_model"):
+            if isinstance(values.get(key), str):
+                values[key] = current_model_id(values[key])
         origins = values.get("allowed_origins")
         if not isinstance(origins, list) or not all(isinstance(item, str) for item in origins):
             values["allowed_origins"] = list(DEFAULT_SETTINGS["allowed_origins"])

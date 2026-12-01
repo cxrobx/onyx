@@ -93,6 +93,21 @@ class StorageTests(unittest.TestCase):
                 self.assertEqual(store.recent_documents(), [])
                 store.close()
 
+    def test_saved_retired_models_move_to_their_current_tier(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            store = Storage(Path(raw))
+            store.update_settings(
+                {"codex_model": "gpt-5.6-sol", "claude_model": "claude-sonnet-4-6"},  # model-pin-ok: migration input
+                model_default="sonnet",
+            )
+            values = store.settings(model_default="sonnet")
+            self.assertEqual(values["codex_model"], "gpt-6.2-sol")
+            self.assertEqual(values["claude_model"], "claude-sonnet-5-5")
+            store.update_settings({"codex_model": "gpt-5.6-luna", "claude_model": "opus"}, model_default="sonnet")  # model-pin-ok: migration input
+            values = store.settings(model_default="sonnet")
+            self.assertEqual(values["codex_model"], "gpt-6-luna")
+            self.assertEqual(values["claude_model"], "opus")
+
     def test_settings_documents_conversations_and_export_persist(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             data = Path(raw)

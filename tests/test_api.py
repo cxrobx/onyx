@@ -157,7 +157,7 @@ class ApiTests(unittest.TestCase):
                 "token": self.config.token,
                 "settings": {
                     "provider": "codex",
-                    "codex_model": "gpt-5.6-terra",
+                    "codex_model": "gpt-6.1-terra",
                     "codex_effort": "high",
                 },
             },
@@ -165,7 +165,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(provider_update.status_code, 200)
         selected = provider_update.json()["settings"]
         self.assertEqual(selected["provider"], "codex")
-        self.assertEqual(selected["model"], "gpt-5.6-terra")
+        self.assertEqual(selected["model"], "gpt-6.1-terra")
         self.assertEqual(selected["reasoning_effort"], "high")
 
     def test_local_html_interactions_are_enabled(self) -> None:
@@ -198,7 +198,7 @@ class ApiTests(unittest.TestCase):
                 "id": "codex",
                 "label": "Codex",
                 "subscription": True,
-                "models": [{"id": "gpt-5.6-sol", "label": "GPT-5.6-Sol"}],
+                "models": [{"id": "gpt-6.2-sol", "label": "GPT-6.2-Sol"}],
             },
         ]
         with patch("onyx.app.provider_catalogs", return_value=catalogs):
