@@ -194,8 +194,15 @@ if [ -n "$NOTARY_PROFILE" ]; then
     echo "ONYX_NOTARY_PROFILE requires ONYX_SIGN_IDENTITY." >&2
     exit 1
   fi
+  # A locked Mac hides the profile; notary.sh then uses the secrets APPLE_NOTARY_ID + APPLE_NOTARY_PASSWORD.
+  . "$ROOT/scripts/notary.sh"
+  TEAM_ID="${SIGN_IDENTITY##*(}"; TEAM_ID="${TEAM_ID%)}"
+  notary_init "$NOTARY_PROFILE" "$TEAM_ID" || {
+    echo "notarytool can't sign in with the keychain profile '$NOTARY_PROFILE' or the secrets APPLE_NOTARY_ID + APPLE_NOTARY_PASSWORD." >&2
+    exit 1
+  }
   echo "→ Submitting release archive for notarization…"
-  xcrun notarytool submit "$ARCHIVE" --keychain-profile "$NOTARY_PROFILE" --wait
+  notary submit "$ARCHIVE" --wait
   xcrun stapler staple "$BUNDLE"
   xcrun stapler validate "$BUNDLE"
   rm -f "$ARCHIVE"
@@ -215,7 +222,7 @@ fi
 
 if [ -n "$NOTARY_PROFILE" ]; then
   echo "→ Submitting disk image for notarization…"
-  xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+  notary submit "$DMG" --wait
   xcrun stapler staple "$DMG"
   xcrun stapler validate "$DMG"
 fi

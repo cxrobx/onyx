@@ -104,8 +104,12 @@ if [ -z "$IDENTITY" ]; then
 fi
 case "$IDENTITY" in "Developer ID Application:"*) ;; *) fail "'$IDENTITY' is not a Developer ID Application identity" ;; esac
 [ -n "${ONYX_NOTARY_PROFILE:-}" ] || fail "set ONYX_NOTARY_PROFILE to a notarytool keychain profile"
-xcrun notarytool history --keychain-profile "$ONYX_NOTARY_PROFILE" >/dev/null 2>&1 \
-  || fail "notarytool can't use the keychain profile '$ONYX_NOTARY_PROFILE'"
+# A locked Mac hides the profile; scripts/notary.sh then uses the secrets APPLE_NOTARY_ID + APPLE_NOTARY_PASSWORD.
+. "$ROOT/scripts/notary.sh"
+TEAM_ID="${IDENTITY##*(}"; TEAM_ID="${TEAM_ID%)}"
+notary_init "$ONYX_NOTARY_PROFILE" "$TEAM_ID" \
+  || fail "notarytool can't sign in with the keychain profile '$ONYX_NOTARY_PROFILE' or the secrets APPLE_NOTARY_ID + APPLE_NOTARY_PASSWORD"
+echo "  notarizing with $NOTARY_VIA"
 
 SPARKLE_DIR="$("$ROOT/launcher/fetch-sparkle.sh")"
 SIGN_UPDATE="$SPARKLE_DIR/bin/sign_update"
