@@ -15,7 +15,7 @@ export function linkResponse(request, env) {
     const match = OPEN.exec(url.pathname);
     if (!match) return null;
     const target = `onyx://artifact/${match[1]}`;
-    body = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Open in Onyx</title><body><h1>Open in Onyx</h1><p>This artifact opens in your paired Onyx app.</p><p><a href="${target}">Open in Onyx</a></p><p>If Onyx is not installed, install and pair it with your Mac first.</p><script>location.replace(${JSON.stringify(target)} + location.hash)</script></body></html>`;
+    body = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Open in Onyx</title><body><h1>Open in Onyx</h1><p>This artifact opens in Onyx: the Onyx app on your Mac, or the paired Onyx app on your iPhone.</p><p><a href="${target}">Open in Onyx</a></p><p>If nothing opens, install Onyx on this device (on iPhone, pair it with your Mac). In a browser that asks, allow it to open Onyx.</p><script>location.replace(${JSON.stringify(target)} + location.hash)</script></body></html>`;
     type = "text/html; charset=utf-8";
     policy = "default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
   }
