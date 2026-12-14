@@ -40,6 +40,17 @@
     <false/>
     <key>SUVerifyUpdateBeforeExtraction</key>
     <true/>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>Onyx Artifact Link</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>onyx</string>
+            </array>
+        </dict>
+    </array>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

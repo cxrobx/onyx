@@ -535,11 +535,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
 
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }
+        if url.scheme?.lowercased() == "onyx" {
+            openArtifactLink(url)
+            return
+        }
         if webView == nil {
             pendingDocumentURL = url
         } else {
             openDocumentURL(url)
         }
+    }
+
+    /// `onyx://artifact/<id>` — the link the mirror worker's /open/<id> page hands off to. The id names a page in
+    /// the last published mirror index; the service maps it back to the file here, which opens as any document does.
+    private func openArtifactLink(_ url: URL, attempt: Int = 0) {
+        let id = url.pathComponents.last ?? ""
+        guard url.host?.lowercased() == "artifact",
+              id.count == 64, id.allSatisfy({ "0123456789abcdef".contains($0) }),
+              let api = URL(string: "\(baseURL)/api/mirror/open/\(id)") else { return }
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        var request = URLRequest(url: api)
+        request.timeoutInterval = 5
+        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+            let status = (response as? HTTPURLResponse)?.statusCode
+            let path = status == 200
+                ? data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["path"] as? String
+                : nil
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let path {
+                    let fileURL = URL(fileURLWithPath: path)
+                    if self.webView == nil { self.pendingDocumentURL = fileURL } else { self.openDocumentURL(fileURL) }
+                } else if status == nil, attempt < 20 {
+                    // Launched by the link: the service is still starting.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.openArtifactLink(url, attempt: attempt + 1) }
+                } else {
+                    let alert = NSAlert()
+                    alert.messageText = "Onyx couldn't find that artifact"
+                    alert.informativeText = "It isn't in this Mac's last published mirror, or its file has moved."
+                    alert.runModal()
+                }
+            }
+        }.resume()
     }
 
     @objc func askSelection(

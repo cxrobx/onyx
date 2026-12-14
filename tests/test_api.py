@@ -865,6 +865,21 @@ class HtmlVaultApiTests(unittest.TestCase):
         }])
         self.assertEqual(self.client.get("/api/dock/recent", headers={"Origin": "https://evil.example"}).status_code, 403)
 
+    def test_an_artifact_link_answers_only_the_app_and_only_with_a_published_file(self) -> None:
+        from unittest.mock import patch
+        page = self.guide / "index.html"
+        with patch("onyx.mirror.links.resolve_open_link", side_effect=lambda d, s, r, i: page if i == "a" * 64 else None):
+            self.app.state.mirror_secrets = object()
+            ok = self.client.get("/api/mirror/open/" + "a" * 64)
+            self.assertEqual((ok.status_code, ok.json()["path"]), (200, str(page)))
+            self.assertNotIn("access-control-allow-origin", ok.headers)
+            self.assertEqual(self.client.get("/api/mirror/open/" + "b" * 64).status_code, 404)
+            self.assertEqual(self.client.get("/api/mirror/open/not-an-id").status_code, 404)
+            allowed = self.client.get("/api/mirror/open/" + "a" * 64, headers={"Origin": "http://127.0.0.1:8899"})
+            self.assertEqual(allowed.status_code, 404)
+            self.assertEqual(self.client.get("/api/mirror/open/" + "a" * 64,
+                                             headers={"Origin": "https://evil.example"}).status_code, 403)
+
     def test_remove_from_recents_hides_and_never_deletes(self) -> None:
         storage = self.app.state.storage
         page = str(self.guide / "index.html")

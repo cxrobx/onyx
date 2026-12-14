@@ -1468,3 +1468,46 @@ class RepoScanTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@needs_extra
+class OpenLinkTests(MirrorTestCase):
+    """onyx://artifact/<id> on the Mac: the id maps back, through the sealed index, to the file it was built from."""
+
+    def _sealed(self, pages: list[dict]) -> bytes:
+        keys = self.keys()
+        packed = deflate_raw(json.dumps({"v": 1, "pages": pages, "assets": []}).encode("utf-8"))
+        return keys.seal(keys.ident("index"), packed)
+
+    def test_an_open_link_finds_the_published_file_and_nothing_outside_its_root(self) -> None:
+        from onyx.mirror import links
+        from onyx.mirror.publish import sealed_index_path
+        from onyx.mirror.store import R2Store
+
+        root = self.base / "Artifacts"
+        (root / "Guides").mkdir(parents=True)
+        page = root / "Guides" / "index.html"
+        page.write_text("<p>hi</p>")
+        (self.base / "secret.html").write_text("no")
+        good, escape, gone = "a" * 64, "b" * 64, "c" * 64
+        blob = self._sealed([{"id": good, "path": "Artifacts/Guides/index.html"},
+                             {"id": escape, "path": "Artifacts/../secret.html"},
+                             {"id": gone, "path": "Artifacts/Guides/moved.html"}])
+        secrets = MemorySecrets({keychain.MASTER_KEY: VECTORS["master_key_b64url"],
+                                 keychain.R2_ACCOUNT_ID: "0" * 32, keychain.R2_BUCKET: "bucket",
+                                 keychain.R2_ACCESS_KEY_ID: "id", keychain.R2_SECRET_ACCESS_KEY: "key"})
+        blob_path = sealed_index_path(self.data, R2Store.from_secrets(secrets).destination)
+        blob_path.parent.mkdir(parents=True, exist_ok=True)
+        blob_path.write_bytes(blob)
+        roots = {"Artifacts": root}
+
+        self.assertEqual(links.resolve_open_link(self.data, secrets, roots, good), page)
+        self.assertIsNone(links.resolve_open_link(self.data, secrets, roots, escape))
+        self.assertIsNone(links.resolve_open_link(self.data, secrets, roots, gone))
+        self.assertIsNone(links.resolve_open_link(self.data, secrets, roots, "d" * 64))
+        self.assertIsNone(links.resolve_open_link(self.data, secrets, roots, "../" + good))
+        self.assertIsNone(links.local_file(roots, "Notes/Guides/index.html"))
+        self.assertIsNone(links.local_file(roots, "Artifacts//etc/passwd"))
+        no_key = MemorySecrets({keychain.R2_ACCOUNT_ID: "0" * 32, keychain.R2_BUCKET: "bucket",
+                                keychain.R2_ACCESS_KEY_ID: "id", keychain.R2_SECRET_ACCESS_KEY: "key"})
+        self.assertIsNone(links.resolve_open_link(self.data, no_key, roots, good))

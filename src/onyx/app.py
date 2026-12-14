@@ -1245,6 +1245,34 @@ def create_app(config: AppConfig) -> FastAPI:
             return JSONResponse({"ok": False, "error": "not in recents"}, status_code=404)
         return JSONResponse({"ok": True}, headers=cors(request.headers.get("origin")))
 
+    @app.get("/api/mirror/open/{page_id}")
+    async def mirror_open(request: Request, page_id: str):
+        # The Mac app's half of an onyx://artifact/<id> link. Native callers only: no CORS header, so no
+        # page can read a local path back, and the answer names only a file the mirror already published.
+        if denied := api_forbidden(request):
+            return denied
+        if request.headers.get("origin") or not re.fullmatch(r"[a-f0-9]{64}", page_id):
+            return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
+
+        def resolve() -> Path | None:
+            from .mirror import links as mirror_links, service as mirror_service
+            from .mirror import secrets as mirror_keychain
+            from .mirror.errors import MirrorError
+            secrets_ = getattr(app.state, "mirror_secrets", None) or mirror_keychain.KeychainSecrets()
+            roots = mirror_service.roots_from_settings(app.state.storage.settings(model_default=config.model))
+            try:
+                return mirror_links.resolve_open_link(app.state.storage.data_dir, secrets_, roots, page_id)
+            except (MirrorError, OSError, ValueError, KeyError, TypeError):
+                return None
+
+        try:
+            found = await asyncio.to_thread(resolve)
+        except ImportError:  # the opt-in mirror extra is not installed
+            found = None
+        if found is None:
+            return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
+        return JSONResponse({"ok": True, "path": str(found)}, headers={"Cache-Control": "no-store"})
+
     @app.get("/api/dock/recent")
     async def dock_recent(request: Request):
         if denied := api_forbidden(request):
