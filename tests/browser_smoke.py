@@ -3356,6 +3356,44 @@ class BrowserSmokeTests(unittest.TestCase):
 
         self.assertEqual(page_errors, [])
 
+    def test_enter_does_not_repeat_an_earlier_gap_in_a_list(self) -> None:
+        note = self.root / "List.md"
+        original = "- first\n\n- second"
+        saved = original + "\n- third\n- fourth"
+        with sync_playwright() as playwright:
+            for engine in ("chromium", "webkit"):
+                with self.subTest(engine=engine):
+                    note.write_text(original, encoding="utf-8")
+                    browser = getattr(playwright, engine).launch(headless=True)
+                    page = browser.new_page()
+                    page.goto(f"{self.base_url}/?{urllib.parse.urlencode({'src': str(note)})}", wait_until="networkidle")
+                    frame = page.frame_locator("iframe[name=reader]")
+                    frame.locator("main li").last.click()
+                    page.keyboard.press("Meta+e")
+                    lines = frame.locator(".askw-ed .cm-line")
+                    lines.filter(has_text="second").click()
+                    page.keyboard.press("End")
+                    for word in ("third", "fourth"):
+                        page.keyboard.press("Enter")
+                        page.keyboard.type(word)
+                    expect(frame.locator(".askw-ed-status")).to_have_text("Editing · Saved")
+                    self.assertEqual(note.read_text(encoding="utf-8"), saved)
+                    expect(lines).to_have_count(5)
+
+                    # One blank makes Markdown wrap *every* item in a paragraph. Only the gap we wrote should show.
+                    page.keyboard.press("Meta+e")
+                    items = frame.locator("main > ul > li")
+                    expect(items).to_have_text(["first", "second", "third", "fourth"])
+                    gaps = items.evaluate_all("""els => els.slice(1).map((el, i) =>
+                        el.getBoundingClientRect().top - els[i].getBoundingClientRect().bottom)""")
+                    self.assertGreater(gaps[0], 5, gaps)
+                    for gap in gaps[1:]:
+                        self.assertLess(abs(gap), 1, gaps)
+                    page.keyboard.press("Meta+e")
+                    expect(lines).to_have_count(5)
+                    self.assertEqual(page.frame(name="reader").evaluate("askwEditor.text()"), saved)
+                    browser.close()
+
     def test_typing_in_the_editor_does_what_it_does_in_obsidian(self) -> None:
         # Obsidian's defaults (Smart lists, Auto-pair brackets and Markdown syntax, Indent using tabs) and its default
         # hotkeys, and `[[` suggesting the vault's notes. Each case starts from a fresh text, `|` the cursor and «»
@@ -3370,6 +3408,14 @@ class BrowserSmokeTests(unittest.TestCase):
         self.app.state.vault.invalidate()
         cases = [
             ("- one|", ["Enter", "type:two"], "- one\n- two|"),
+            ("- one\n\n- two\n- three|", ["Enter"], "- one\n\n- two\n- three\n- |"),
+            ("- one\n\n- two|more", ["Enter"], "- one\n\n- two\n- |more"),
+            ("- one\n\n- two|", ["Enter", "Enter"], "- one\n\n- two\n|"),
+            ("- one\n\n- two|", ["Enter", "Meta+z"], "- one\n\n- two|"),
+            ("- one\n\n- [x] two|", ["Enter"], "- one\n\n- [x] two\n- [ ] |"),
+            ("1. a\n\n2. b|\n3. c", ["Enter", "type:x"], "1. a\n\n2. b\n3. x|\n4. c"),
+            ("> - a\n>\n> - b|", ["Enter"], "> - a\n>\n> - b\n> - |"),
+            ("- a\n\t- b\n\n\t- c|", ["Enter"], "- a\n\t- b\n\n\t- c\n\t- |"),
             ("- a\n- b|", ["Enter", "Enter"], "- a\n- b\n|"),                       # an empty item ends the list
             ("- a\n\t- b|", ["Enter", "Enter"], "- a\n\t- b\n- |"),                  # or comes out a level
             ("- [x] done|", ["Enter"], "- [x] done\n- [ ] |"),
@@ -3419,6 +3465,10 @@ class BrowserSmokeTests(unittest.TestCase):
             # Pasted HTML comes in as Markdown; HTML with nothing to keep, or pasted into code, as its plain text.
             ("|", ["html:<p>Read <a href='https://x.com/a'>the docs</a>, <strong>now</strong>.</p><ul><li>one<ul><li>deep</li></ul></li></ul>"
                    "\0Read the docs, now."], "Read [the docs](https://x.com/a), **now**.\n\n- one\n\t- deep|"),
+            ("|", ["html:<ul><li><p>one</p></li><li><p>two</p></li></ul>\0one two", "Enter", "type:three"],
+             "- one\n- two\n- three|"),
+            ("|", ["html:<ol start='3'><li><p>one</p><p>more</p></li><li><p>two</p></li></ol>\0one more two"],
+             "3. one\n\t\n\tmore\n4. two|"),
             ("|", ["html:<table><tr><td>Name</td><td>Qty</td></tr><tr><td>Apples</td><td>3</td></tr></table>\0Name\tQty"],
              "| Name | Qty |\n| --- | --- |\n| Apples | 3 ||"),
             ("|", ["html:<div style='white-space: pre;'><div><span>a = 1</span></div><div><span>a++</span></div></div>\0a = 1\na++"], "a = 1\na++|"),

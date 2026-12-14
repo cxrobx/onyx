@@ -31,8 +31,9 @@ function converter(): TurndownService {
         const start = Number(parent.getAttribute("start") || 1);
         prefix = `${start + Array.prototype.indexOf.call(parent.children, node)}. `;
       }
-      const paragraph = /\n$/.test(content);
-      content = content.replace(/^\n+/, "").replace(/\n+$/, "") + (paragraph ? "\n" : "");
+      // Paragraph wrappers around each pasted item shouldn't leave a tab-only line between bullets.
+      // Keep paragraph breaks inside the item.
+      content = content.replace(/^\n+/, "").replace(/\n+$/, "");
       return prefix + content.replace(/\n/g, "\n\t") + (node.nextSibling ? "\n" : "");
     },
   });

@@ -156,7 +156,22 @@ const softBreak: StateCommand = ({ state, dispatch }) => {
   return true;
 };
 
-const continueMarkup = insertNewlineContinueMarkupCommand({ nonTightLists: false });
+// nonTightLists: false stops Enter on an empty second item from adding a gap. CodeMirror still copies
+// a gap between the first two items on every later Enter. Drop only that generated line (possibly a
+// quote prefix or indent) in the same undo step, keeping its cursor placement and list renumbering.
+const markdownEnter = insertNewlineContinueMarkupCommand({ nonTightLists: false });
+const continueMarkup: StateCommand = ({ state, dispatch }) => markdownEnter({
+  state,
+  dispatch(tr) {
+    const gaps: { from: number; to: number }[] = [];
+    tr.changes.iterChanges((_from, _to, start, _end, inserted) => {
+      if (inserted.lines === 3 && !inserted.line(1).length && /^[ \t>]*$/.test(inserted.line(2).text)) {
+        gaps.push({ from: start, to: start + inserted.line(2).to });
+      }
+    }, true);
+    dispatch(gaps.length ? state.update(tr, { changes: gaps, sequential: true }) : tr);
+  },
+});
 const QUOTE = /^(?:[ \t]*>[ \t]?)*/;
 
 // Enter on a quote line with nothing in it takes one level of quote away, so a second Enter leaves the quote, where

@@ -731,6 +731,23 @@ def _highlight_post(state: Any) -> None:
             _pair_highlights(state, meta["delimiters"])
 
 
+def _list_spacing(state: Any) -> None:
+    """One blank between items gives every item in that list a paragraph wrapper. Keep paragraph
+    margins at actual breaks, but omit them where two sibling items meet on consecutive lines.
+    """
+    tokens = state.tokens
+    for i in range(4, len(tokens) - 1):
+        if tokens[i].type != "list_item_open" or tokens[i - 1].type != "list_item_close":
+            continue
+        # ... paragraph_open, inline, paragraph_close, list_item_close, list_item_open, paragraph_open ...
+        before, after = tokens[i - 4], tokens[i + 1]
+        if before.type != "paragraph_open" or after.type != "paragraph_open" or before.hidden or after.hidden:
+            continue
+        if before.map and after.map and before.map[1] == after.map[0]:
+            before.attrJoin("class", "askw-no-gap-below")
+            after.attrJoin("class", "askw-no-gap-above")
+
+
 _TASK_RE = re.compile(r"\[([ xX])\][ \t]")
 
 
@@ -1104,6 +1121,7 @@ def _build_markdown() -> MarkdownIt:
     # Before ``fence``, so it can interrupt a paragraph; a ``%%`` inside a code block is code, not a comment.
     md.block.ruler.before("fence", "askw_comment", _comment_block, {"alt": ["paragraph", "reference", "blockquote", "list"]})
     md.core.ruler.before("inline", "askw_callouts", _callouts)
+    md.core.ruler.push("askw_list_spacing", _list_spacing)
     # After ``text_join``, which merges the ``[`` and `` ]`` of a box into the text they open.
     md.core.ruler.push("askw_tasks", _task_lists)
     md.core.ruler.push("askw_bare_urls", _bare_urls)
@@ -1192,6 +1210,7 @@ hr{{border:0;border-top:1px solid rgb(var(--reader-line)/.14);margin:2em 0}} img
 .askw-page-label{{margin:0 0 24px;color:rgb(var(--reader-faint));font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}}
 .askw-properties{{margin:0 0 1.6em;padding:9px 14px;border:1px solid rgb(var(--reader-line)/.12);border-radius:10px;background:rgb(var(--reader-code)/.5);font-size:.88em}} .askw-properties summary{{cursor:pointer;color:rgb(var(--reader-muted));font-weight:600;letter-spacing:.02em}}
 .askw-properties dl{{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 18px;margin:10px 0 2px}} .askw-properties dt{{color:rgb(var(--reader-muted));font-weight:600}} .askw-properties dd{{margin:0;overflow-wrap:anywhere}} .askw-properties pre{{margin:8px 0 0}} .askw-empty{{color:rgb(var(--reader-faint))}}
+body main li > p.askw-no-gap-below{{margin-bottom:0}} body main li > p.askw-no-gap-above{{margin-top:0}}
 li.askw-task{{list-style:none}} .askw-task-box{{margin:0 .55em 0 -1.45em;vertical-align:-.1em;cursor:pointer}} li.askw-task.is-done>.askw-task-label,li.askw-task.is-done>p>.askw-task-label{{color:rgb(var(--reader-faint));text-decoration:line-through}}
 mark{{padding:0 .1em;border-radius:3px;background:rgb(255 208 0/.4);color:inherit}} {_HIGHLIGHT_CSS}
 .askw-tag{{display:inline-block;margin:0 4px 2px 0;padding:1px 8px;border-radius:999px;background:rgb(var(--reader-accent)/.12);color:rgb(var(--reader-accent));font-size:.85em}} main :is(p,li,td,th,.callout-title-inner)>.askw-tag{{margin:0}}
