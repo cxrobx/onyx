@@ -26,7 +26,7 @@ def current_model_id(model: str) -> str:
     its tier, so a choice saved before the models moved keeps answering. Claude
     aliases (``sonnet``), custom ids and current ids are returned unchanged."""
     m = model.strip()
-    if m.startswith("gpt-5"):
+    if m.startswith("gpt-5"):  # model-pin-ok: migration map from the retired generation
         if any(tier in m for tier in ("mini", "nano", "luna")):
             return "gpt-6-luna"
         if "terra" in m:
