@@ -2268,7 +2268,8 @@ class BrowserSmokeTests(unittest.TestCase):
 
                     # A beat on the left edge brings it out; on it, it stays; off it, it goes.
                     page.mouse.move(3, 350)
-                    expect(side).to_be_visible()
+                    # Visible from the start of its 0.15 s slide, so wait for it to be under the pointer's next spot.
+                    page.wait_for_function("() => !!document.elementFromPoint(120, 350).closest('#vault-side')")
                     page.mouse.move(120, 350)
                     page.wait_for_timeout(700)
                     expect(side).to_be_visible()
