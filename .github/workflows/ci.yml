@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   python:
-    runs-on: macos-14
+    runs-on: macos-26
     strategy:
       matrix:
         python-version: ["3.11", "3.14"]
@@ -29,7 +29,7 @@ jobs:
       - run: plutil -lint launcher/Info.plist
 
   browser:
-    runs-on: macos-14
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -90,7 +90,7 @@ jobs:
       - run: node --test
 
   bundle:
-    runs-on: macos-14
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

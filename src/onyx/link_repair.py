@@ -142,7 +142,11 @@ def spotlight(name: str) -> list[str]:
 
 
 def _nearby(start: Path, name: str) -> list[str]:
-    """Paths named ``name`` around ``start``: a few levels above where the file was, and a few below that."""
+    """Paths named ``name`` around ``start``: a few levels above where the file was, and a few below that.
+
+    The closest folder is searched first and then each one above it, so a crowded folder higher up can use up
+    ``NEARBY_LIMIT`` only after the places the file most likely went.
+    """
     top = start
     for _ in range(NEARBY_LEVELS):
         if top.parent == top or top.parent == Path.home().parent:
@@ -155,17 +159,26 @@ def _nearby(start: Path, name: str) -> list[str]:
     found: list[str] = []
     seen = 0
     base = len(top.parts)
-    for dirpath, dirnames, filenames in os.walk(str(top), onerror=lambda _e: None):
-        seen += len(dirnames) + len(filenames)
-        if seen > NEARBY_LIMIT:
-            break
-        here = Path(dirpath)
-        dirnames[:] = [n for n in dirnames if not n.startswith(".") and n not in vault.EXCLUDED_DIRS]
-        if len(here.parts) - base >= NEARBY_DEPTH:
-            dirnames[:] = []
-        if name in dirnames or name in filenames:
-            found.append(str(here / name))
-    return found
+    level = start
+    while not level.is_dir() and level != top:
+        level = level.parent
+    done: Path | None = None  # the level below, already walked
+    while True:
+        for dirpath, dirnames, filenames in os.walk(str(level), onerror=lambda _e: None):
+            seen += len(dirnames) + len(filenames)
+            if seen > NEARBY_LIMIT:
+                return found
+            here = Path(dirpath)
+            dirnames[:] = [n for n in dirnames if not n.startswith(".") and n not in vault.EXCLUDED_DIRS]
+            if name in dirnames or name in filenames:
+                found.append(str(here / name))
+            if len(here.parts) - base >= NEARBY_DEPTH:
+                dirnames[:] = []
+            elif done is not None and here == done.parent:
+                dirnames[:] = [n for n in dirnames if n != done.name]
+        if level == top:
+            return found
+        done, level = level, level.parent
 
 
 def candidates(root: Path | str, path: Path | str, finder: Callable[[str], list[str]] = spotlight) -> dict:

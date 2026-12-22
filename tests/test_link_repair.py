@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -134,6 +135,18 @@ class GuessTests(_Linked):
         self.assertEqual(found["was"], str(self.page))
         self.assertFalse(found["is_dir"])
         self.assertEqual(found["near"], str(self.docs))
+
+    def test_a_crowded_folder_above_does_not_hide_a_page_next_door(self) -> None:
+        crowd = self.base / "AAA crowded"
+        crowd.mkdir()
+        for n in range(60):
+            (crowd / f"{n}.txt").touch()
+        moved = self.docs / "zz later" / self.page.name
+        moved.parent.mkdir()
+        os.rename(self.page, moved)
+        with patch.object(link_repair, "NEARBY_LIMIT", 40):
+            found = link_repair.candidates(self.vault, self.page_link, finder=lambda _n: [])
+        self.assertEqual(found["candidates"], [str(moved)])
 
     def test_spotlight_widens_the_guess_and_wrong_kinds_drop_out(self) -> None:
         far = self.base / "far" / "away"
