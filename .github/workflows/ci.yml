@@ -21,10 +21,12 @@ jobs:
           cache: pip
       - run: python -m pip install --requirement requirements-test.lock
       - run: PYTHONPATH=src python -m unittest discover -s tests -v
-      # The launcher links Sparkle; fetch-sparkle.sh pins its version and sha256.
+      # The launcher links Sparkle; fetch-sparkle.sh pins its version and sha256. Checked for the oldest macOS
+      # Info.plist admits, as build-app.sh builds it: a newer target refuses APIs that release removed.
       - run: |
           SPARKLE="$(./launcher/fetch-sparkle.sh)"
-          swiftc -typecheck -F "$SPARKLE" -framework Cocoa -framework WebKit \
+          MIN="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' launcher/Info.plist)"
+          swiftc -typecheck -target "arm64-apple-macos$MIN" -F "$SPARKLE" -framework Cocoa -framework WebKit \
             -framework UniformTypeIdentifiers -framework Sparkle launcher/Onyx.swift
       - run: plutil -lint launcher/Info.plist
 

@@ -20,7 +20,7 @@ That is what CI runs, and it is the only command guaranteed to work — there is
 `fastapi`. The rest of CI, worth running when you touch those surfaces:
 
 ```bash
-swiftc -typecheck -F "$(./launcher/fetch-sparkle.sh)" -framework Cocoa -framework WebKit \
+swiftc -typecheck -target arm64-apple-macos13.0 -F "$(./launcher/fetch-sparkle.sh)" -framework Cocoa -framework WebKit \
   -framework UniformTypeIdentifiers -framework Sparkle launcher/Onyx.swift
 plutil -lint launcher/Info.plist
 cd integrations/obsidian && npm ci && npm run check && npm run build && npm test
