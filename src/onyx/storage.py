@@ -23,8 +23,9 @@ _ORIGIN_RE = re.compile(r"^[a-z][a-z0-9+.-]*://[a-z0-9.-]+(:\d{1,5})?$", re.IGNO
 
 def current_model_id(model: str) -> str:
     """Map a saved model id from a retired generation to the current model for
-    its tier, so a choice saved before the models moved keeps answering. Claude
-    aliases (``sonnet``), custom ids and current ids are returned unchanged."""
+    its tier, so a choice saved before the models moved keeps answering. A
+    Claude id up to 5.5 becomes its alias (``sonnet``), which the CLI resolves
+    to the newest release; aliases, custom ids and newer ids are unchanged."""
     m = model.strip()
     if m.startswith("gpt-5"):  # model-pin-ok: migration map from the retired generation
         if any(tier in m for tier in ("mini", "nano", "luna")):
@@ -32,13 +33,9 @@ def current_model_id(model: str) -> str:
         if "terra" in m:
             return "gpt-6.1-terra"
         return "gpt-6.2-sol"
-    for family, current in (
-        ("claude-haiku-", "claude-haiku-5-5"),
-        ("claude-sonnet-", "claude-sonnet-5-5"),
-        ("claude-opus-", "claude-opus-5-5"),
-    ):
-        if m.startswith(family) and not m.startswith(current):
-            return current
+    claude = re.match(r"claude-(haiku|sonnet|opus)-(\d+)(?:-(\d{1,2}))?(?!\d)", m)
+    if claude and (int(claude[2]), int(claude[3] or 0)) <= (5, 5):
+        return claude[1]
     return m
 
 

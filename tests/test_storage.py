@@ -6,7 +6,7 @@ from pathlib import Path
 
 from unittest.mock import patch
 
-from onyx.storage import Storage
+from onyx.storage import Storage, current_model_id
 
 
 class StorageTests(unittest.TestCase):
@@ -102,7 +102,15 @@ class StorageTests(unittest.TestCase):
             )
             values = store.settings(model_default="sonnet")
             self.assertEqual(values["codex_model"], "gpt-6.2-sol")
-            self.assertEqual(values["claude_model"], "claude-sonnet-5-5")
+            self.assertEqual(values["claude_model"], "sonnet")
+            for saved, expected in (
+                ("claude-opus-5-5", "opus"), ("claude-opus-5", "opus"),
+                ("claude-haiku-4-5-20251001", "haiku"),  # model-pin-ok: migration input
+                ("claude-sonnet-4-20250514", "sonnet"),  # model-pin-ok: migration input
+                ("claude-opus-5-6", "claude-opus-5-6"), ("claude-opus-5-10", "claude-opus-5-10"),
+                ("claude-fable-5-2", "claude-fable-5-2"),
+            ):
+                self.assertEqual(current_model_id(saved), expected)
             store.update_settings({"codex_model": "gpt-5.6-luna", "claude_model": "opus"}, model_default="sonnet")  # model-pin-ok: migration input
             values = store.settings(model_default="sonnet")
             self.assertEqual(values["codex_model"], "gpt-6-luna")
