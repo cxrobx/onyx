@@ -3518,6 +3518,7 @@ class BrowserSmokeTests(unittest.TestCase):
                                 if key in ("Enter", "Tab", "ArrowDown") and ("[[" in "".join(keys) or "[^" in "".join(keys) or "type:#" in "".join(keys) or "type:/" in "".join(keys) or "type:==" in "".join(keys)) \
                                         and not after.endswith("\n|"):
                                     expect(frame.locator(".cm-tooltip-autocomplete li").first).to_be_visible()
+                                    page.wait_for_timeout(100)  # CodeMirror ignores keys for the menu's first 75 ms (interactionDelay)
                                 page.keyboard.press(key)
                         if after.endswith("|]]") and "[[" in after:
                             expect(frame.locator(".cm-tooltip-autocomplete li")).to_have_count(1)
@@ -5055,7 +5056,8 @@ class BrowserSmokeTests(unittest.TestCase):
                     page.mouse.move(x, 300)
                     page.mouse.move(x, y)
                     expect(group).to_be_visible()
-                    self.assertEqual(page.evaluate("([x, y]) => !!document.elementFromPoint(x, y).closest('#tab-bar')", [x, y]), True)
+                    # The card counts as visible from the start of its 0.15 s slide, so wait for it to reach the link.
+                    page.wait_for_function("([x, y]) => !!document.elementFromPoint(x, y).closest('#tab-bar')", arg=[x, y])
                     page.mouse.move(x, 400)
                     expect(group).to_be_hidden()
                     reader_before = page.locator("#reader").bounding_box()

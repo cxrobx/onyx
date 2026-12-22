@@ -92,7 +92,7 @@ jobs:
       - run: node --test
 
   bundle:
-    runs-on: macos-26
+    runs-on: xcode-27  # the launcher uses the macOS 27 SDK, which macos-26 does not have
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
