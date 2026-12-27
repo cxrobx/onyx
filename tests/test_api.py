@@ -1273,6 +1273,29 @@ class HtmlVaultApiTests(unittest.TestCase):
         self.assertTrue((root / "Archive/Plan.md").exists())
         self.assertIn("Archive/Plan.md", link.read_text())
 
+    def test_checked_rename_can_allow_vault_repairs_without_relaxing_the_source_check(self) -> None:
+        from onyx.viewer import stat_signature
+
+        root = self.base / "Notes"
+        root.mkdir()
+        note = root / "Plan.md"
+        note.write_text("Release\n")
+        link = root / "Private.md"
+        link.write_text("[[Plan]]")
+        other = self.base / "Elsewhere.md"
+        other.write_text("[[Plan]]")
+        self.post("/api/settings", {"settings": {"vault_root": str(root)}})
+        route = "/api/vault/notes/rename/checked"
+        args = {"path": str(note), "name": "Schedule", "base": stat_signature(note.stat()),
+                "target": "Schedule.md", "versions": {}, "repair_scope": "vault"}
+        self.assertEqual(self.post(route, args).status_code, 400)
+        args["versions"] = {note.name: note.stat().st_mtime}
+        self.assertEqual(self.post(route, dict(args, base="stale")).status_code, 400)
+        self.assertEqual(link.read_text(), "[[Plan]]")
+        self.assertEqual(self.post(route, args).status_code, 200)
+        self.assertEqual(link.read_text(), "[[Schedule]]")
+        self.assertEqual(other.read_text(), "[[Plan]]")
+
     def test_notes_reorganise_inside_their_vault_and_carry_their_links_asks_and_place(self) -> None:
         notes = self.base / "Notes"
         (notes / "Projects").mkdir(parents=True)

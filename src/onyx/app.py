@@ -1714,9 +1714,9 @@ def create_app(config: AppConfig) -> FastAPI:
     reorganising = threading.Lock()
 
     def _check_relocation(one: _Vault, path: Path, target: Path, planned: relink.Plan, check: dict) -> None:
-        """A client with a partial snapshot may only move one note. Check the
-        actual write set before the first rename, including links this note
-        would make ambiguous in another directory."""
+        """Always check the one note being moved. Link repairs are limited to
+        the supplied snapshot unless the caller expressly selects the vault's
+        normal repairs. relink.apply still checks the versions it planned."""
         versions = check.get("versions")
         if (not isinstance(versions, dict) or path.is_symlink() or not path.is_file()
                 or path.suffix.lower() not in relink.MARKDOWN_EXTENSIONS
@@ -1726,10 +1726,11 @@ def create_app(config: AppConfig) -> FastAPI:
         if viewer.stat_signature(st) != check.get("base"):
             raise ValueError("The note has changed.")
         touched = {path.relative_to(one.root).as_posix(): st.st_mtime}
-        for edit in planned.rewrites:
-            # Planned rewrite paths name the files after the move.
-            if one.root / edit.rel != target:
-                touched[edit.rel] = int(edit.sig.split(":")[0]) / 1e9
+        if check.get("repair_scope") != "vault":
+            for edit in planned.rewrites:
+                # Planned rewrite paths name the files after the move.
+                if one.root / edit.rel != target:
+                    touched[edit.rel] = int(edit.sig.split(":")[0]) / 1e9
         for rel, mtime in touched.items():
             seen = versions.get(rel)
             if type(seen) not in (float, int) or not abs(seen - mtime) <= 0.000001:
