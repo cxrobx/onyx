@@ -1245,6 +1245,34 @@ class HtmlVaultApiTests(unittest.TestCase):
         self.assertFalse((self.vault / "Mine" / ".onyx.json").exists())
         self.assertEqual(os.readlink(self.vault / "Mine" / "Architect"), str(self.topic))
 
+    def test_checked_relocation_validates_all_link_writes_before_moving(self) -> None:
+        from onyx.viewer import stat_signature
+
+        root = self.base / "Notes"
+        (root / "Archive").mkdir(parents=True)
+        note = root / "Plan.md"
+        note.write_text("Release\n")
+        link = root / "Index.md"
+        link.write_text("[plan](Plan.md)\n")
+        (root / "Private.md").write_text("Unrelated")
+        self.post("/api/settings", {"settings": {"vault_root": str(root)}})
+        route = "/api/vault/notes/move/checked"
+        versions = {note.name: note.stat().st_mtime}
+        args = {"path": str(note), "dest": "Archive", "base": stat_signature(note.stat()),
+                "target": "Archive/Plan.md", "versions": versions}
+        self.assertEqual(self.post(route, args, token=False).status_code, 403)
+        self.assertEqual(self.post(route, args).status_code, 400)
+        versions[link.name] = link.stat().st_mtime - 1
+        self.assertEqual(self.post(route, args).status_code, 400)
+        versions[link.name] = link.stat().st_mtime
+        self.assertEqual(self.post(route, dict(args, base="wrong")).status_code, 400)
+        self.assertEqual(self.post(route, dict(args, target="Other.md")).status_code, 400)
+        self.assertEqual(note.read_text(), "Release\n")
+        self.assertEqual(link.read_text(), "[plan](Plan.md)\n")
+        self.assertEqual(self.post(route, args).status_code, 200)
+        self.assertTrue((root / "Archive/Plan.md").exists())
+        self.assertIn("Archive/Plan.md", link.read_text())
+
     def test_notes_reorganise_inside_their_vault_and_carry_their_links_asks_and_place(self) -> None:
         notes = self.base / "Notes"
         (notes / "Projects").mkdir(parents=True)

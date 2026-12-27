@@ -1713,10 +1713,34 @@ def create_app(config: AppConfig) -> FastAPI:
     # interleaved with that would plan against a vault about to change.
     reorganising = threading.Lock()
 
-    def _relocate(one: _Vault, path: Path, plan_it, do_it) -> dict:
+    def _check_relocation(one: _Vault, path: Path, target: Path, planned: relink.Plan, check: dict) -> None:
+        """A client with a partial snapshot may only move one note. Check the
+        actual write set before the first rename, including links this note
+        would make ambiguous in another directory."""
+        versions = check.get("versions")
+        if (not isinstance(versions, dict) or path.is_symlink() or not path.is_file()
+                or path.suffix.lower() not in relink.MARKDOWN_EXTENSIONS
+                or target.relative_to(one.root).as_posix() != check.get("target")):
+            raise ValueError("The destination or write scope changed.")
+        st = path.stat()
+        if viewer.stat_signature(st) != check.get("base"):
+            raise ValueError("The note has changed.")
+        touched = {path.relative_to(one.root).as_posix(): st.st_mtime}
+        for edit in planned.rewrites:
+            # Planned rewrite paths name the files after the move.
+            if one.root / edit.rel != target:
+                touched[edit.rel] = int(edit.sig.split(":")[0]) / 1e9
+        for rel, mtime in touched.items():
+            seen = versions.get(rel)
+            if type(seen) not in (float, int) or not abs(seen - mtime) <= 0.000001:
+                raise ValueError("This move would change a note outside the current snapshot.")
+
+    def _relocate(one: _Vault, path: Path, plan_it, do_it, check: dict | None = None) -> dict:
         """Move or rename ``path`` in ``one``: in a notes vault, with every link the change would break rewritten
         (relink.py). Its asks, highlights and reading position follow it either way."""
-        with reorganising:
+        with reorganising, viewer._note_lock(path):
+            if check is not None and one.kind == "html":
+                raise ValueError("Only Markdown notes support checked moves.")
             planned = relink.Plan()
             if one.kind != "html":
                 entry, target = plan_it()
@@ -1724,6 +1748,8 @@ def create_app(config: AppConfig) -> FastAPI:
                     app.state.vault.invalidate()  # the plan reads every note as it is now
                     index = app.state.vault.get(one.root, one.kind)
                     planned = relink.plan(index, relink.file_moves(index, entry, target))
+                if check is not None:
+                    _check_relocation(one, entry, target, planned, check)
             moved = do_it()
             result: dict = {"from": str(path), "path": str(moved)}
             if one.kind != "html":
@@ -1749,6 +1775,7 @@ def create_app(config: AppConfig) -> FastAPI:
         return JSONResponse({"ok": True, **result}, headers=cors(request.headers.get("origin")))
 
     @app.post("/api/vault/{key}/move")
+    @app.post("/api/vault/{key}/move/checked")
     async def vault_move_api(key: str, request: Request):
         def move(body: dict, one: _Vault, path: Path) -> dict:
             dest = str(body.get("dest") or "")
@@ -1756,11 +1783,13 @@ def create_app(config: AppConfig) -> FastAPI:
                 one, path,
                 lambda: vault.plan_move(one.root, path, dest, one.label),
                 lambda: vault.move_entry(one.root, path, dest, one.label),
+                check=body if request.url.path.endswith("/checked") else None,
             )
 
         return await _vault_edit(request, key, move)
 
     @app.post("/api/vault/{key}/rename")
+    @app.post("/api/vault/{key}/rename/checked")
     async def vault_rename_api(key: str, request: Request):
         def rename(body: dict, one: _Vault, path: Path) -> dict:
             name = str(body.get("name") or "")
@@ -1768,6 +1797,7 @@ def create_app(config: AppConfig) -> FastAPI:
                 one, path,
                 lambda: vault.plan_rename(one.root, path, name, one.label),
                 lambda: vault.rename_entry(one.root, path, name, one.label),
+                check=body if request.url.path.endswith("/checked") else None,
             )
 
         return await _vault_edit(request, key, rename)
