@@ -22,6 +22,9 @@ import fcntl
 import hashlib
 import json
 import os
+import threading
+import time
+from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +35,12 @@ from .config import MirrorConfig
 from .crypto import Keys, deflate_raw, inflate_raw
 from .errors import MirrorError, MirrorNotConfigured
 from .store import Store
+
+LOCK_SECONDS = 90.0
+SCAN_SECONDS = 90.0
+# A slow filesystem can hold a reader inside the kernel after we stop waiting.
+# Allow a retry while one scan unwinds, without spawning a worker every cycle.
+_scan_slots = threading.BoundedSemaphore(2)
 
 STATE_VERSION = 1
 INDEX_VERSION = 1
@@ -68,10 +77,50 @@ def locked(data_dir: Path) -> Iterator[None]:
     """One publish (or wipe) at a time, whether it is the server's thread or a CLI run that asked."""
     fd = os.open(mirror_dir(data_dir) / "state.lock", os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        deadline = time.monotonic() + LOCK_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise MirrorError("another mirror operation is still running") from None
+                time.sleep(min(remaining, 0.1))
         yield
     finally:
         os.close(fd)  # closing the descriptor releases the lock
+
+
+def _scan(prepare: Callable) -> tuple:
+    """Limit the read-only phase, including directory walks and provider metadata.
+
+    Workers cannot upload, write the journal, or commit an index. A late result
+    belongs to the expired scan and must never race a newer publisher.
+    """
+    if not _scan_slots.acquire(blocking=False):
+        raise MirrorError("previous vault scans are still waiting for files")
+    result = Future()
+
+    def run() -> None:
+        try:
+            result.set_result(prepare())
+        except BaseException as exc:
+            result.set_exception(exc)
+        finally:
+            _scan_slots.release()
+
+    try:
+        threading.Thread(target=run, name="onyx-mirror-scan", daemon=True).start()
+    except BaseException:
+        _scan_slots.release()
+        raise
+    try:
+        return result.result(timeout=SCAN_SECONDS)
+    except TimeoutError:
+        if result.done():
+            return result.result()
+        raise MirrorError("vault scan timed out; the previous phone copy is unchanged") from None
 
 
 def load_state(path: Path) -> dict:
@@ -128,7 +177,7 @@ def _write_private(path: Path, data: bytes) -> None:
 
 
 def _carried(data_dir: Path, destination: str, keys: Keys, current: dict, known: dict, skipped: set[str],
-             truncated: bool) -> tuple[list[dict], list[dict]]:
+             truncated: bool, unavailable: Callable[[str], bool] | None = None) -> tuple[list[dict], list[dict]]:
     """Last index's entries for what this build left out but must not lose: skipped pages (or all of them after a
     cut-short walk), and, since a skipped page's assets were not collected either, every asset that is missing.
 
@@ -140,15 +189,20 @@ def _carried(data_dir: Path, destination: str, keys: Keys, current: dict, known:
         previous = json.loads(inflate_raw(keys.open_blob(keys.ident("index"), blob)))
         pages, assets = previous["pages"], previous["assets"]
     except (OSError, ValueError, KeyError, TypeError, MirrorError):
+        if unavailable:
+            raise MirrorError("cannot verify the previous phone copy while folders are offline") from None
         return [], []
 
     def live(entry: dict) -> bool:
         return entry["id"] not in current and known.get(entry["id"], {}).get("sha") == entry["sha"]
 
     try:
-        return ([e for e in pages if live(e) and (truncated or e["path"] in skipped)],
+        return ([e for e in pages if live(e) and (
+                    truncated or e["path"] in skipped or (unavailable and unavailable(e["path"])))],
                 [e for e in assets if live(e)])
     except (KeyError, TypeError):
+        if unavailable:
+            raise MirrorError("cannot verify the previous phone copy while folders are offline") from None
         return [], []
 
 
@@ -195,14 +249,17 @@ def publish(*, config: MirrorConfig, secrets: keychain.Secrets, store: Store, ro
                       enabled=lambda: bool((fresh := mirror_config.load(data_dir)) and fresh.inbox))
             except Exception:
                 logging.getLogger("onyx.mirror").warning("mirror: inbox paused")
-        built = build(roots=roots, include=list(config.include), exclude=list(config.exclude),
-                      ids=keys.ident, markdown_css=markdown_css)
+
+        def prepare():
+            built = build(roots=roots, include=list(config.include), exclude=list(config.exclude),
+                          ids=keys.ident, markdown_css=markdown_css)
+            # A failed library build must not make its thread pages look deleted.
+            return built, library(built, keys.ident) if library is not None else None
+
+        built, shelf = _scan(prepare)
         current = {}
         for obj in built:
             current.setdefault(obj.id, obj)
-        # The Library's thread pages publish like any other page; its lists go up after the index (below).
-        # A failure here fails the whole publish rather than dropping the thread pages and deleting them.
-        shelf = library(built, keys.ident) if library is not None else None
         for obj in (shelf.pages if shelf else ()):
             current.setdefault(obj.id, obj)
 
@@ -219,6 +276,16 @@ def publish(*, config: MirrorConfig, secrets: keychain.Secrets, store: Store, ro
         index_uploaded = False
         dirty = False
         try:
+            # Validate the cached index before replacing any objects referenced by it.
+            skipped = set(getattr(built, "skipped", ()) or ())
+            truncated = bool(getattr(built, "truncated", False))
+            keep = {keys.ident(f"page:{mirror_path}") for mirror_path in skipped}
+            unavailable = getattr(built, "unavailable", None) if state.get("index") else None
+            more_pages, more_assets = [], []
+            if skipped or truncated or unavailable:
+                more_pages, more_assets = _carried(data_dir, store.destination, keys, current, known, skipped,
+                                                   truncated, unavailable)
+                keep |= {entry["id"] for entry in (*more_pages, *more_assets)}
             for id_, obj in current.items():
                 plain = _sha(obj.data)
                 if known.get(id_, {}).get("psha") == plain:
@@ -232,14 +299,9 @@ def publish(*, config: MirrorConfig, secrets: keychain.Secrets, store: Store, ro
 
             pages, assets = _index_entries(current, known)
             index_id = keys.ident("index")
-            skipped = set(getattr(built, "skipped", ()) or ())
-            truncated = bool(getattr(built, "truncated", False))
-            keep = {keys.ident(f"page:{mirror_path}") for mirror_path in skipped}
-            if skipped or truncated:
-                more_pages, more_assets = _carried(data_dir, store.destination, keys, current, known, skipped, truncated)
+            if more_pages or more_assets:
                 pages = sorted(pages + more_pages, key=lambda entry: entry["path"])
                 assets = sorted(assets + more_assets, key=lambda entry: entry["id"])
-                keep |= {entry["id"] for entry in (*more_pages, *more_assets)}
             body = {"v": INDEX_VERSION, "pages": pages, "assets": assets}
             if look is not None:
                 body["look"] = look  # a theme change in Obsidian is a change the phone should get

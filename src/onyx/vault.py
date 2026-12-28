@@ -47,9 +47,9 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
-from . import viewer
+from . import file_reads, viewer
 
 EXCLUDED_DIRS = {"node_modules", "__pycache__"}  # plus any name starting with "."
 NOTE_EXTENSIONS = viewer.LOCAL_DOCUMENT_EXTENSIONS
@@ -127,6 +127,14 @@ def is_inside(path: Path | str, root: Path | str) -> bool:
         return False
 
 
+def _html_head(path: Path) -> str:
+    def head() -> str:
+        with open(path, "rb") as handle:
+            return handle.read(_TITLE_SCAN_BYTES).decode("utf-8", errors="replace")
+
+    return file_reads.read(path, "HTML preview", head)
+
+
 def html_page_meta(path: Path) -> tuple[str, float] | None:
     """``(title, mtime)`` for an HTML page, following symlinks; None if it is gone.
 
@@ -144,10 +152,9 @@ def html_page_meta(path: Path) -> tuple[str, float] | None:
     title = _TITLE_CACHE.get(key)
     if title is None:
         try:
-            with open(path, "rb") as handle:
-                head = handle.read(_TITLE_SCAN_BYTES).decode("utf-8", errors="replace")
+            head = _html_head(path)
         except OSError:
-            head = ""
+            return "", st.st_mtime
         match = _TITLE_RE.search(head)
         raw = re.sub(r"<[^>]+>", "", match.group(1)) if match else ""
         title = " ".join(html_lib.unescape(raw).split())[:300]
@@ -388,7 +395,8 @@ def owned_entry(root: Path | str, path: Path | str, label: str = "Artifacts") ->
 def read_pins(folder: Path) -> list[str]:
     """The entry names pinned to the top of ``folder``, in order."""
     try:
-        data = json.loads((folder / PINS_FILE).read_text(encoding="utf-8"))
+        path = folder / PINS_FILE
+        data = json.loads(file_reads.read(path, "sidebar settings", lambda: path.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return []
     pins = data.get("pinned") if isinstance(data, dict) else None
@@ -533,7 +541,8 @@ def rename_entry(root: Path | str, path: Path | str, name: str, label: str = "Ar
 def read_names(folder: Path) -> dict[str, str]:
     """The names a folder's pages are shown by instead of their titles (Rename on an Artifacts page), by entry name."""
     try:
-        data = json.loads((folder / PINS_FILE).read_text(encoding="utf-8"))
+        path = folder / PINS_FILE
+        data = json.loads(file_reads.read(path, "sidebar settings", lambda: path.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return {}
     names = data.get("names") if isinstance(data, dict) else None
@@ -620,7 +629,8 @@ def remove_entry(root: Path | str, path: Path | str) -> str:
 def read_attachment_folder(root: Path) -> str:
     """Obsidian's ``attachmentFolderPath`` (vault-relative), with its default."""
     try:
-        raw = json.loads((root / ".obsidian" / "app.json").read_text(encoding="utf-8"))
+        path = root / ".obsidian" / "app.json"
+        raw = json.loads(file_reads.read(path, "vault settings", lambda: path.read_text(encoding="utf-8")))
         value = str(raw.get("attachmentFolderPath") or "").strip().strip("/")
     except (OSError, ValueError, AttributeError):
         value = ""
@@ -662,10 +672,9 @@ def html_page_summary(path: Path) -> str:
     if cached is not None:
         return cached
     try:
-        with open(path, "rb") as handle:
-            head = handle.read(_TITLE_SCAN_BYTES).decode("utf-8", errors="replace")
+        head = _html_head(path)
     except OSError:
-        head = ""
+        return ""
     summary = ""
     for tag in _META_RE.findall(head):
         attrs = {k.lower(): v.strip("\"'") for k, v in _ATTR_RE.findall(tag)}
@@ -747,6 +756,8 @@ class VaultIndex:
     names: dict[str, dict[str, str]] = field(default_factory=dict)
     # Cloud placeholder folders the walk stepped round (SF_DATALESS), being fetched in the background.
     placeholders: list[str] = field(default_factory=list)
+    # A failed listing is not evidence that the pages under it were deleted.
+    unavailable: list[str] = field(default_factory=list)
     _by_rel: dict[str, VaultFile] = field(default_factory=dict, repr=False)
     _by_stem: dict[str, list[VaultFile]] = field(default_factory=dict, repr=False)
     _by_name: dict[str, list[VaultFile]] = field(default_factory=dict, repr=False)
@@ -754,6 +765,21 @@ class VaultIndex:
     _tree: dict[str, Any] = field(default_factory=dict, repr=False)
 
     # MARK: - Building
+
+    def _walk(self) -> Iterator[tuple[str, list[str], list[str]]]:
+        # Like top-down os.walk, the caller prunes and sorts dirs before we descend.
+        # Never let a single directory open trap the whole walk inside scandir.
+        pending = [self.root]
+        while pending:
+            path = pending.pop()
+            level = "root" if path == self.root else "folder"
+            try:
+                dirs, files = file_reads.listing(path, f"{self.kind} {level}")
+            except OSError:
+                self.unavailable.append(str(path))
+                continue
+            yield str(path), dirs, files
+            pending.extend(path / name for name in reversed(dirs))
 
     @classmethod
     def build(cls, root: Path, kind: str = "notes") -> "VaultIndex":
@@ -770,7 +796,7 @@ class VaultIndex:
             index._finish()
             return index
         count = 0
-        for dirpath, dirnames, filenames in os.walk(str(root), followlinks=True, onerror=lambda _e: None):
+        for dirpath, dirnames, filenames in index._walk():
             current = Path(dirpath)
             rel_dir = current.relative_to(root).as_posix() if current != root else ""
             depth = rel_dir.count("/") + 1 if rel_dir else 0
@@ -873,7 +899,7 @@ class VaultIndex:
             )
             return True
 
-        for dirpath, dirnames, filenames in os.walk(str(root), followlinks=True, onerror=lambda _e: None):
+        for dirpath, dirnames, filenames in index._walk():
             current = Path(dirpath)
             rel_dir = current.relative_to(root).as_posix() if current != root else ""
             depth = rel_dir.count("/") + 1 if rel_dir else 0
@@ -1256,7 +1282,9 @@ def _note_text(path: Path) -> tuple[str | None, str]:
     try:
         if path.stat().st_size > _MAX_NOTE_BYTES:
             return None, ""
-        raw = path.read_text(encoding="utf-8", errors="replace")
+        raw = file_reads.read(path, "note metadata", lambda: path.read_text(encoding="utf-8", errors="replace"))
+    except file_reads.Unavailable:
+        raise
     except OSError:
         return None, ""
     block, body = viewer.split_frontmatter(raw)
@@ -1275,7 +1303,12 @@ def _note_meta(path: Path) -> _NoteMeta:
         known = _note_meta_cache.get(key)
     if known and known[0] == stamp:
         return known[1]
-    block, body = _note_text(path)
+    if _placeholder(st):
+        return (), ()
+    try:
+        block, body = _note_text(path)
+    except file_reads.Unavailable:
+        return (), ()
     found = [t for t in _TAG_RE.findall(_INLINE_CODE_RE.sub("", body)) if not t.isdigit()]
     fields = viewer.parse_flat_frontmatter(block) if block else None
     for name in ("tags", "tag"):

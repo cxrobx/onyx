@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from .. import markdown_theme, vault, viewer
+from .. import file_reads, markdown_theme, vault, viewer
 
 NOTES = "Notes"
 ARTIFACTS = "Artifacts"
@@ -63,6 +63,7 @@ class MirrorBuild(list[BuiltObject]):
         super().__init__()
         self.skipped: list[str] = []  # mirror paths of pages left out because reading or rendering them failed
         self.truncated = False  # a vault index hit its entry cap, so pages past it were never seen
+        self.unavailable: Callable[[str], bool] | None = None
         # realpath → page id for every page published, so the library can name the pages Onyx's history keys by realpath
         self.pages_by_real: dict[str, str] = {}
 
@@ -170,7 +171,12 @@ class _Assets:
         try:
             if not real.is_file():
                 return None
-            data = real.read_bytes()
+            if vault._placeholder(real.stat()):
+                raise file_reads.Unavailable("Asset is offline")
+            data = file_reads.read(real, "mirror asset", real.read_bytes)
+        except file_reads.Unavailable:
+            # Skip the whole page so its last published assets survive the stall.
+            raise
         except OSError:
             return None
         name = f"asset:{real}"
@@ -392,18 +398,39 @@ def build_mirror(
     built = MirrorBuild()
     includes, excludes = _entries(include), _entries(exclude)
     candidates: list[_Candidate] = []
+    offline: list[str] = []
     for root_name, root in roots.items():
         kind = "html" if root_name == ARTIFACTS else "notes"
         if root is None or not any(entry[0] == _key(root_name) for entry in includes):
             continue
         index = vault.VaultIndex.build(Path(root), kind)
         built.truncated = built.truncated or index.truncated
+        for folder in index.unavailable + index.placeholders:
+            rel = Path(folder).relative_to(index.root)
+            offline.append((Path(root_name) / rel).as_posix())
         for item in index.notes:
             if item.missing:
                 continue  # a dangling link: nothing to read
             artifact = kind == "html"
             mirror = f"{root_name}/{item.entry_rel if artifact else item.rel}"
             candidates.append(_Candidate(mirror, item, index, artifact))
+
+    if offline:
+        prefixes = _entries(offline)
+
+        def unavailable(mirror: str) -> bool:
+            # Check the current gates even for a cached page from an offline subtree.
+            parts = tuple(_key(part) for part in mirror.split("/"))
+            if not any(_under(parts, prefix) for prefix in prefixes):
+                return False
+            if not any(_under(parts, entry) for entry in includes):
+                return False
+            paths = [parts]
+            if parts[0] == _key(ARTIFACTS):
+                paths.extend((*parts, name) for name in vault.INDEX_NAMES)
+            return not any(_under(path, entry) for path in paths for entry in excludes)
+
+        built.unavailable = unavailable
 
     pages: list[_Page] = []
     where = _Pages(lexical={}, real={})
@@ -413,6 +440,13 @@ def build_mirror(
             continue
         seen.add(cand.mirror)
         real = Path(os.path.realpath(cand.item.path))
+        try:
+            if vault._placeholder(real.stat()):
+                built.skipped.append(cand.mirror)
+                continue
+        except OSError:
+            built.skipped.append(cand.mirror)
+            continue
         if real.suffix.lower() in (".md", ".markdown"):
             try:
                 if _opted_out(viewer.read_local(real)):

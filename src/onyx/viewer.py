@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import codecs
 import html as _html
+import io
 import ipaddress
 import os
 import re
@@ -37,7 +38,7 @@ from markdown_it.common import normalize_url as _normalize_url
 from markdown_it.rules_inline.state_inline import Delimiter
 from markdown_it.token import Token
 
-from . import __version__
+from . import __version__, file_reads
 
 if TYPE_CHECKING:  # vault.py imports from this module; keep the runtime import one-way
     from .vault import VaultIndex
@@ -273,7 +274,7 @@ def read_local(path: Path) -> str:
     if not path.exists() or not path.is_file():
         raise ViewerError(f"No such file: {path}")
     try:
-        return path.read_text(encoding="utf-8", errors="replace")
+        return file_reads.read(path, "document", lambda: path.read_text(encoding="utf-8", errors="replace"))
     except OSError as exc:
         raise ViewerError(f"Could not read {path}: {exc}") from exc
 
@@ -1229,7 +1230,7 @@ def _pdf_html(path: Path) -> LoadedDocument:
     except ImportError as exc:  # pragma: no cover - packaging failure
         raise ViewerError("PDF support is unavailable in this build.") from exc
     try:
-        reader = PdfReader(str(path))
+        reader = PdfReader(io.BytesIO(file_reads.read(path, "PDF", path.read_bytes)))
         title = str((reader.metadata or {}).get("/Title") or path.stem)
         pages: list[str] = []
         for number, page in enumerate(reader.pages, 1):
