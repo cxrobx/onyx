@@ -53,7 +53,9 @@ cat > "$PLIST" <<PLIST_EOF
     <key>ThrottleInterval</key>
     <integer>10</integer>
     <key>ProcessType</key>
-    <string>Background</string>
+    <!-- This is also the live reader. Background I/O throttling can stall
+         sidebar requests and push a normal vault scan past its deadline. -->
+    <string>Standard</string>
     <key>StandardOutPath</key>
     <string>$LOG</string>
     <key>StandardErrorPath</key>
