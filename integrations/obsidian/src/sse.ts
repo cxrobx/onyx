@@ -1,10 +1,6 @@
 /**
- * Server-sent-event splitting and parsing, with no Obsidian dependency so the
- * unit tests can load this file directly under `node --test`.
- *
- * The Onyx service emits `event: <name>` + `data: <json>` pairs separated
- * by a blank line, plus periodic comment heartbeats. Frames arrive split across
- * arbitrary chunk boundaries, so the splitter buffers until it sees a blank line.
+ * SSE splitting and parsing with no Obsidian dependency, for `node --test`. Frames split across
+ * chunks, so buffer until a blank line.
  */
 
 export interface SseFrame {

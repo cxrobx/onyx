@@ -753,10 +753,8 @@ def create_app(config: AppConfig) -> FastAPI:
         settings = app.state.storage.settings(model_default=config.model)
         params: dict[str, str] | None = None
         if src and kind == "library":
-            # Library reads anything. A page that lives in a vault opens as its
-            # row there (Finder hands over the real file), so it is highlighted
-            # and reads with that vault's context; anything else keeps the
-            # folder it came with.
+            # Library reads anything; a vault page opens as its vault row so it is highlighted and
+            # uses vault context.
             found: dict = {"source": src}
             if not viewer.is_remote(src):
                 await asyncio.to_thread(_tag_vaults, [found], "source")
@@ -856,10 +854,8 @@ def create_app(config: AppConfig) -> FastAPI:
 
     @app.get("/_mtime")
     async def doc_mtime(request: Request, src: str, cap: str):
-        # Cheap change-detection for live reload: returns a stat signature the
-        # /view page polls. Host-checked like /_fs; returns strictly less than
-        # /view already does (which serves the file's full contents). Live reload
-        # is local-only — remote URLs have no mtime.
+        # Stat signature polled for live reload. Host-checked like /_fs and returns strictly less
+        # than /view. Local files only.
         if not _host_allowed(request.headers.get("host", ""), config.port):
             return Response("Forbidden", status_code=403)
         capability = app.state.asset_caps.get(cap)
@@ -1488,11 +1484,8 @@ def create_app(config: AppConfig) -> FastAPI:
             headers=headers,
         )
 
-    # ⌘P's passages (search.py, palette_ui.py): the pages whose words or meaning match, one row each, as the trees list
-    # them. The index is vault-mcp's, read-only. The palette asks for the status as it opens, which also warms the
-    # index and the embedding model, so the first query typed waits on neither.
-    # ``scope`` is "primary" (the primary notes vault and Artifacts) or "all" (every vault); left out, it is the
-    # search_scope setting. The palette's switch sends it for one search.
+    # ⌘P passage search over vault-mcp's read-only index. The status request on open warms index
+    # and model. ``scope`` is "primary" or "all", defaulting to the search_scope setting.
     @app.get("/api/search")
     async def search_api(request: Request, q: str = "", limit: int = 12, scope: str = ""):
         if denied := api_forbidden(request):
@@ -1555,10 +1548,8 @@ def create_app(config: AppConfig) -> FastAPI:
         status = await asyncio.to_thread(app.state.passages.status, warm=True)
         return JSONResponse({"ok": True, **status}, headers=cors(request.headers.get("origin")))
 
-    # A page opened from outside (Finder, File ▸ Open, Alfred) goes to a tab of
-    # its own, or to the tab already reading it (tabs_ui.py). The client can't
-    # tell which vault row a real file is — the tree lists vault paths — so the
-    # service maps it, as the shell does for Library's ?src= (_shell).
+    # Maps a real file from outside to its vault row, which the client can't do since the tree
+    # lists vault paths.
     @app.get("/api/vault/locate")
     async def vault_locate_api(request: Request, src: str = ""):
         if denied := api_forbidden(request):
@@ -2070,11 +2061,8 @@ def create_app(config: AppConfig) -> FastAPI:
                 "css": vault_look.stylesheet(worn), "reader_css": vault_look.reader_stylesheet(worn),
                 "revision": vault_look.revision(worn)}
 
-    # A page comes already as it will look, and knowing where the reader left it, so nothing about it changes after its
-    # first frame: the vault look's stylesheet, and its mode on <html> (its rules key on html[data-askw-look]); the app
-    # theme; the remembered scroll position. HTML may then override the controls with its measured page colours.
-    # ask.js takes the baseline at boot (seedLook, initPosition) instead of fetching it and
-    # restyling or jumping once the page had painted, which made every change of page look jerky.
+    # The page arrives already styled (vault look, mode on <html>, theme, scroll position) so
+    # ask.js doesn't restyle or jump after first paint.
     def first_paint(html_text: str, source: str, settings: dict, *, kind: str = "", shown: str | None = None) -> str:
         look, row = current_vault_look(), app.state.storage.document(source)
         head = (f'<meta name="askw-page-enabled" content="{str(bool(settings.get("html_follow_page", True))).lower()}">'

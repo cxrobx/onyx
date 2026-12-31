@@ -1,10 +1,6 @@
 /**
- * Transport to the local Onyx service.
- *
- * The service is gated on Host + Origin + a per-process token. Obsidian's
- * renderer sends `Origin: app://obsidian.md`, which the service allows through
- * its `allowed_origins` setting; the token comes from `GET /api/session` and is
- * held in memory only, never written into the plugin's data.json.
+ * The service gates on Host, Origin (`app://obsidian.md` via `allowed_origins`) and a token from
+ * `GET /api/session`, held in memory only, never in data.json.
  */
 
 import { execFile } from "node:child_process";
@@ -296,14 +292,7 @@ export class AskService {
     return existsSync(DAEMON_SCRIPT);
   }
 
-  /**
-   * Bring the service up without opening the app.
-   *
-   * Preferred route is the LaunchAgent, which runs the bundled server headless;
-   * `kickstart` starts it if it is loaded but not running and is a no-op when it
-   * already is. Falls back to running the daemon script directly, then to
-   * launching the GUI app, so a machine with no agent installed still works.
-   */
+  /** Start the service via LaunchAgent `kickstart`, else the daemon script, else the GUI app. */
   private spawnService(): void {
     const uid = userInfo().uid;
     execFile("/bin/launchctl", ["kickstart", `gui/${uid}/${DAEMON_LABEL}`], (error) => {

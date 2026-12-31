@@ -1,10 +1,5 @@
-// Live Preview, as Obsidian draws it: the note is its own Markdown source, styled as it will read, with the syntax
-// (`#`, `**`, `[`…`](url)`, `>`) hidden everywhere except where the cursor is, so what is being edited shows as typed.
-// A table is drawn as a table and an image as the picture until the cursor goes into one; a task's box ticks on click.
-//
-// It follows the reader's renderer (viewer.py: CommonMark, tables, strikethrough, ==highlights==, tasks, wikilinks)
-// rather than Obsidian's full dialect, so ⌘E never shows a construct styled one way here and left as plain text on the
-// page it toggles back to. Add a construct to both.
+// Live Preview: source styled as it reads, syntax hidden except at the cursor. It follows the
+// reader's renderer (viewer.py), not Obsidian's dialect; add a construct to both.
 import { syntaxTree } from "@codemirror/language";
 import { EditorState, Facet, Range, StateEffect, StateField, Text } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType } from "@codemirror/view";

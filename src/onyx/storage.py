@@ -466,10 +466,8 @@ class Storage:
             out.append(value)
         return out
 
-    # Obsidian appearance snapshots, one per vault and kind: the reading view
-    # (markdown_themes) and the file explorer (sidebar_themes). Each row holds the mode Obsidian was showing
-    # and, when the plugin measured it, the other one (other_json). A sync without the other mode (an older
-    # plugin, or a heartbeat that didn't measure it) keeps the stored one.
+    # One snapshot per vault and kind, with the other colour mode if measured; a sync without it
+    # keeps the stored one.
     def _save_theme(self, table: str, root: Path, snapshot: dict[str, Any], other: dict[str, Any] | None) -> None:
         encoded = json.dumps(snapshot, sort_keys=True)
         other_encoded = json.dumps(other, sort_keys=True) if other else None

@@ -52,11 +52,9 @@ PASSAGES = [
 ]
 
 
-# The API's own corpus. Related scores against the corpus baseline, so these vectors have to mean something: Deploy
-# and the Jev page share a subject, Page one is off on its own, and two pages sit elsewhere entirely to give the
-# baseline somewhere to be. Orthogonal stand-ins would every one fall below the floor — which is what the floor is for.
-# The fifth direction is nobody's, so a query about nothing in this corpus (API_NEUTRAL) stays under MEANING_FLOOR
-# against every one of them, as NEUTRAL does for the orthogonal set above.
+# Vectors must mean something because related scores against the corpus baseline; orthogonal
+# stand-ins would all fall below the floor. The fifth direction is unused so API_NEUTRAL stays
+# under MEANING_FLOOR.
 NEAR_A, NEAR_B = [1, 0, 0.6, 0, 0], [1, 0, 0.9, 0, 0]
 APART, OFF, OFF_TOO = [0, 1, 0.3, 0, 0], [0, 0, 0, 1, 0], [0.3, 0, 0, 1, 0]
 API_NEUTRAL = [0, 0, 0, 0, 1]

@@ -69,12 +69,8 @@ _TITLE_SCAN_BYTES = 64 * 1024
 _TITLE_CACHE: dict[tuple[str, int, int], str] = {}
 _TITLE_CACHE_MAX = 10_000
 
-# SF_DATALESS from <sys/stat.h>: a cloud placeholder (Google Drive, iCloud)
-# whose listing or bytes are still with its file provider. Its stat answers at
-# once; opening it waits on the provider, over the network, and after the app
-# is rebuilt it can wait on a macOS consent prompt as well. Behind
-# ~/Documents/CX/Areas/AIN that left the first walk after a restart in open()
-# for minutes, so the walks step round placeholders (see _fetch_listings).
+# SF_DATALESS: cloud placeholder. Opening it waits on the provider (network, maybe a consent
+# prompt), so walks step round placeholders (see _fetch_listings).
 SF_DATALESS = 0x40000000
 _FETCHING: set[str] = set()
 _FETCHING_LOCK = threading.Lock()
@@ -934,10 +930,8 @@ class VaultIndex:
                 keep.append(name)
             keep.sort(key=str.casefold)
             dirnames[:] = keep
-            # Folders the vault owns stay in the index even while empty, so +
-            # can offer a folder you just made and a page can be dragged into
-            # it. Inside a linked tree only folders that hold pages appear, or
-            # a linked repo would list every directory.
+            # Keep empty vault-owned folders so they can be used; in linked trees only folders
+            # holding pages appear.
             for name in keep:
                 child_rel = f"{rel_dir}/{name}" if rel_dir else name
                 if depth == 0 or not any(

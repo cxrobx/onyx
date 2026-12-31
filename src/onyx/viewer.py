@@ -43,13 +43,8 @@ from . import __version__, file_reads
 if TYPE_CHECKING:  # vault.py imports from this module; keep the runtime import one-way
     from .vault import VaultIndex
 
-# Match a <link|script|img|source|audio|video|track ...> tag's first href/src
-# value. The quote class is symmetric (group 2 = opening quote, back-referenced as
-# the closing quote) so single-quoted attributes are handled too. These docs are
-# generated and well-formed, so a scoped regex beats dragging in an HTML parser
-# that would round-trip-mangle the markup. Media tags are here because study
-# guides narrate with a bare `<audio src="audio/x.m4a">`, which would otherwise
-# resolve against /view and 404.
+# Matches href/src with symmetric quotes; a scoped regex avoids an HTML parser mangling markup.
+# Media tags are included or a bare `<audio src="audio/x.m4a">` would 404.
 _ASSET_RE = re.compile(
     r"""(<(?:link|script|img|source|audio|video|track)\b[^>]*?\b(?:href|src)=(["']))(.*?)\2""",
     re.IGNORECASE,
@@ -650,10 +645,8 @@ def _render_link_open(self: Any, tokens: Any, idx: int, options: Any, env: Any) 
         token.attrSet("href", href)
     token.attrSet("rel", "noreferrer noopener")
     if isinstance(href, str) and href.lower().startswith(("http://", "https://")):
-        # A link to a site leaves Onyx: the shell catches the click and hands it to the browser (extClick, tabs_ui.py),
-        # and the app does the same with a window asked for any other way (Onyx.swift). The target is what is left when
-        # neither is there — a note read straight from the service in a browser — and a window of its own is right there
-        # too. It was `_top` until 2026-10-06, which loaded the site over the whole of Onyx.
+        # Site links leave Onyx via the shell or app; `_blank` is for a note read in a plain
+        # browser. `_top` would load the site over all of Onyx.
         token.attrSet("target", "_blank")
     return self.renderToken(tokens, idx, options, env)
 
@@ -1099,10 +1092,8 @@ def _render_softbreak(self: Any, tokens: Any, idx: int, options: Any, env: Any) 
 
 
 def _build_markdown() -> MarkdownIt:
-    # markdown-it escapes raw HTML and rejects unsafe URL schemes under the
-    # CommonMark preset. Tables are the one GitHub-style extension readers need
-    # most often; strikethrough, highlights and task lists are Obsidian's everyday
-    # extras. Everything remains local and deterministic.
+    # CommonMark preset escapes raw HTML and rejects unsafe URL schemes; tables, strikethrough,
+    # highlights and tasks are added.
     md = MarkdownIt(
         "commonmark",
         {
@@ -1354,10 +1345,8 @@ def prepare_html(
     parts.append(_ASSET_RE.sub(_sub, html_text[pos:]))
     out = "".join(parts)
 
-    # Remote and untrusted documents stay inert. The /view route opts trusted local
-    # HTML into scripts so buttons, tabs, diagrams, and other authored interactions
-    # continue to work. Script assets were already rewritten through the exact-file
-    # capability above; remote documents can never opt in.
+    # Remote and untrusted documents stay inert. /view opts trusted local HTML into scripts;
+    # remote documents can never opt in.
     if remote or not allow_document_scripts:
         out = _SCRIPT_RE.sub("", out)
     # Drop <base> (so in-page #anchors resolve against the /view URL) and any

@@ -1,10 +1,6 @@
-// Onyx's note editor: ⌘E turns a Markdown page in the reader into its own source, drawn as Live Preview (preview.ts),
-// and ⌘E again turns it back. ask.js loads this bundle on the first ⌘E and drives it through `window.OnyxEditor`.
-//
-// It saves as Obsidian does, by itself, a moment after typing stops, and at once on ⌘S, on leaving the editor, when
-// focus leaves the page, and as the page goes away. Each save names the version of the file it was written against;
-// the server refuses one whose file changed on disk meanwhile (another editor, an agent, a sync), and the editor asks
-// which to keep instead of overwriting either.
+// Onyx's ⌘E Live Preview editor, loaded by ask.js on first use (`window.OnyxEditor`).
+// Autosaves. Each save names the file version it was based on; the server refuses if it changed on
+// disk, and the user chooses rather than overwriting.
 import { history, historyKeymap } from "@codemirror/commands";
 import { ensureSyntaxTree, foldedRanges, foldNodeProp, Language, LanguageSupport, syntaxTree, unfoldEffect } from "@codemirror/language";
 import { commonmarkLanguage, markdownKeymap } from "@codemirror/lang-markdown";
@@ -25,10 +21,8 @@ import { toolbar } from "./toolbar";
 import { typing } from "./typing";
 
 /**
- * Where the top of the window is in a note, in terms the reading page and the editor share: the note's top-level blocks
- * (a heading, a paragraph, a whole list), which the reader's renderer and this parser split alike, both being
- * CommonMark. `index` of `count` is the block at the top; `fraction` how far down it the window's top edge sits, or,
- * when the block starts below that edge, 0 with `offset` its distance from it.
+ * Window-top position shared by reader and editor, via top-level CommonMark blocks: block `index`
+ * of `count`, `fraction` down it, or `offset` if it starts below the edge.
  */
 export interface Landing { index: number; count: number; fraction: number; offset: number }
 
@@ -51,14 +45,10 @@ export interface Session {
   poll(sig: string): void;
 }
 
-// CommonMark with tables, strikethrough, highlights, tasks, bare URLs, `%%comments%%` and `#tags`, as the reader renders (viewer.py), plus wikilinks. The Language is built here rather than
-// through `markdown()` so the HTML and JavaScript grammars that bundles for inline HTML stay out of this file: the
-// reader escapes raw HTML, so there is nothing for them to highlight. It extends `commonmarkLanguage`'s own parser, not
-// the bare one from @lezer/markdown: that one tags its Document node with the language's data, which is what the
-// Markdown keymap checks before it acts, so Enter continues a list or quote and Backspace lifts its marker. Built from
-// the bare parser, the tag is missing and both silently do nothing.
-// Folding is Obsidian's (fold.ts): headings and list items. The parser's own folds (code blocks, quotes) are turned off,
-// since Obsidian has none there.
+// Built directly so HTML/JS grammars stay out (the reader escapes raw HTML). Extends
+// `commonmarkLanguage`'s parser, not the bare @lezer/markdown one, or Enter and Backspace list
+// handling silently do nothing.
+// Obsidian folds only headings and list items, so parser folds are off.
 const NO_SYNTAX_FOLDS = { props: [foldNodeProp.add(() => () => null)] };
 const markdownSupport = new LanguageSupport(
   new Language(commonmarkLanguage.data, (commonmarkLanguage.parser as MarkdownParser).configure([Table, Strikethrough, TaskList, Autolink, highlights, wikilinks, comments, hashtags, NO_SYNTAX_FOLDS]), [], "markdown"),

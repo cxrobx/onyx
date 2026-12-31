@@ -1,11 +1,5 @@
-// A selection in the editor gets a formatting bar above it, as Obsidian's editing toolbar gives one: copy, checklist,
-// heading, quote | bold, italics, highlight, strikethrough, link | code, code block, clear formatting. The ask button
-// stays where ask.js puts it, below the selection, and right-click still opens the ask menu: the bar is for writing,
-// the button for asking, and they never share a row. (No underline: Markdown has none, and the page shows raw HTML as
-// text.)
-//
-// It shows once a selection is made (a mouse drag released, a keyboard selection held still), and goes on typing, on
-// an empty selection, on a right-click, and when the editor loses focus to anything but the bar itself.
+// Selection formatting bar above the text; the ask button stays below and right-click opens ask,
+// so they never share a row. No underline: Markdown has none.
 import { StateCommand } from "@codemirror/state";
 import { EditorView, ViewPlugin, ViewUpdate } from "@codemirror/view";
 

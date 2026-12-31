@@ -77,13 +77,8 @@ def open_in_provider(provider: str, folder: Path, prompt: str) -> None:
         return
 
     if kind == "ghostty":
-        # `open -na` forces a NEW Ghostty instance (so our `-e` command is honored
-        # even when Ghostty is already running). On macOS a fresh instance also
-        # RESTORES the previous session's saved windows — so the user got the
-        # restored window(s) *plus* our command window (the duplicate tab).
-        # `--window-save-state=never` is a per-launch override that tells this
-        # instance not to restore or save state, so exactly one tab opens. It does
-        # not touch the user's config or their primary Ghostty instance.
+        # `open -na` forces a new Ghostty so `-e` is honoured, but it would restore saved windows;
+        # `--window-save-state=never` stops that per launch.
         # See cxmail claude_handoff.rs / ghostty-org/ghostty#9612.
         cmd = [
             "/usr/bin/open", "-na", term_path, "--args",

@@ -1,15 +1,8 @@
-/* Onyx — highlight-to-ask reading companion.
- *
- * Drop this on any local HTML page:
+/*
+ * Onyx highlight-to-ask companion; drop on any local page:
  *   <script src="http://localhost:8899/ask.js"></script>
- *
- * Highlight text, then use the nearby Ask button or right-click for ELI5 /
- * Prove it / Ask a question. Right-click the page without a selection to ask
- * about the page. Each answer
- * streams from a subscription-backed provider CLI on the local server with full context of a
- * folder you point it at. Single self-contained file (no CDN/deps): it injects
- * its own CSS, renders Markdown with a built-in renderer, and builds all DOM
- * under <body>.
+ * Self-contained single file (no CDN/deps): injects CSS, renders Markdown and builds DOM under
+ * <body>.
  */
 (function () {
   'use strict';
@@ -147,12 +140,9 @@
     '.askw-follow-go:disabled{opacity:.4;cursor:not-allowed;}',
     '.askw-toast{position:fixed;bottom:24px;left:50%;z-index:2147483603;background:rgba(28,28,28,.88);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);color:#fff;padding:9px 16px;border:1px solid rgba(255,255,255,.1);border-radius:10px;font-size:13px;box-shadow:0 12px 34px rgba(0,0,0,.28);opacity:0;pointer-events:none;transform:translateX(-50%) translateY(8px);transition:opacity .15s,transform .15s;}',
     '.askw-toast.show{opacity:1;transform:translateX(-50%) translateY(0);}',
-    // The context folder rests as a folder icon and slides its name out on hover,
-    // keyboard focus, or while the picker is open. It is glass lying on the page,
-    // so it is tinted for the page under it (data-askw-page), not the app theme:
-    // thin at rest, frosted to a readable floor once its name shows. Its icon is
-    // --askw-glass-accent, Onyx's gem red, which reads on either glass; the vault look
-    // recolours it, and the name, only over a page of the vault's own tone.
+    // The context-folder pill is tinted for the page under it (data-askw-page), not the app theme.
+    // Its icon is --askw-glass-accent, recoloured by the vault look only over a page of its own
+    // tone.
     '.askw-pill{--askw-glass-accent:#d43b35;--askw-glass:rgba(255,255,255,.2);--askw-frost:rgba(255,255,255,.74);position:fixed;top:12px;right:var(--askw-pill-right,12px);z-index:2147483599;display:flex;align-items:center;height:30px;max-width:240px;background:var(--askw-glass);border:1px solid rgba(255,255,255,.55);border-radius:999px;box-shadow:0 6px 18px rgba(0,0,0,.1),inset 0 1px 0 rgba(255,255,255,.6);backdrop-filter:blur(14px) saturate(1.8);-webkit-backdrop-filter:blur(14px) saturate(1.8);padding:0 7px;font-size:11.5px;color:#5d5d5d;cursor:pointer;transition:padding .2s ease,background-color .2s ease;}',
     '.askw-pill .askw-ico{display:block;flex:none;width:14px;height:14px;color:var(--askw-glass-accent);}',
     '.askw-pill b{color:#0d0d0d;font-weight:600;max-width:0;margin-left:0;opacity:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:max-width .2s ease,margin-left .2s ease,opacity .15s;}',
@@ -583,10 +573,8 @@
         }
       });
     });
-    // The menu moves with the pointer from a press anywhere on it but the question
-    // field, which keeps its caret, selection and resize grip. The press leaves focus
-    // where it was, so a half-typed question stays in the field. Under 4px it is
-    // still a click; past that it is a move, and the click it ends in runs nothing.
+    // Drag the menu from anywhere but the question field, keeping focus. Under 4px is a click;
+    // more is a move whose click runs nothing.
     var menuMoved = false;
     menuEl.addEventListener('mousedown', function (e) {
       if (e.button !== 0 || e.target === askInput) return;
@@ -680,10 +668,8 @@
     followInput.addEventListener('input', autosizeFollow);
     panelEl.querySelector('.askw-follow-grip').addEventListener('mousedown', dragFollow);
     makeDragResize(panelEl, panelEl.querySelector('.askw-head'));
-    // While the pointer is over the panel the page underneath never scrolls: a
-    // wheel nothing in the panel can take (the answer at its top or bottom, or
-    // the header and footer, which don't scroll) goes nowhere. Pinch-zoom
-    // (ctrlKey) stays the page's.
+    // The page never scrolls while the pointer is over the panel; pinch-zoom (ctrlKey) stays the
+    // page's.
     panelEl.addEventListener('wheel', function (e) {
       if (!e.ctrlKey && !panelCanScroll(e.target, e.deltaX, e.deltaY)) e.preventDefault();
     }, { passive: false });
@@ -1038,9 +1024,7 @@
   }
 
   // follow-up composer
-  // It grows with what you type, up to four lines, and drags taller by the grip
-  // in its corner. The height you drag it to is the least it keeps through
-  // typing and sending, for the rest of this page's answers.
+  // Grows to four lines; a dragged height is the floor for the rest of this page's answers.
   var followFloor = 0;
   function showFollowup(enabled) {
     if (!followWrap) return;
@@ -1519,10 +1503,8 @@
   }
 
   // ============================================================ evidence
-  // A cited page or note opens in Onyx's reader at the cited passage, not as source in an editor (code still does).
-  // The service says where: the row a vault lists the file as, and the words at the cited line. Evidence on this page
-  // lands in place, the answer still open beside it; another page is navigated to and lands as it loads, the target
-  // riding along in sessionStorage, so the URL carries no hash for the page's own scripts to trip on.
+  // Cited pages open in the reader at the passage (code still opens as source). Cross-page targets
+  // travel in sessionStorage so no URL hash trips the page's scripts.
   var LAND_KEY = 'askw:land';
   var pendingLanding = null;
   var flashTimer = 0, flashEl = null;
@@ -1642,9 +1624,7 @@
   }
 
   // ============================================================ chats on this page
-  // The corner bubble holds saved answers and manual highlights for this page.
-  // A chat row continues its conversation; passage marks are opt-in here so
-  // authored pages stay visually untouched until the reader asks to see them.
+  // Saved answers and highlights; passage marks are opt-in so authored pages stay untouched.
   var CHAT_LABEL = { eli5: 'ELI5', prove: 'Prove it', ask: 'Question' };
   var chatsLoad = 0, highlightsLoad = 0, highlightObserver = null, highlightTimer = 0, overlayFrame = 0;
   function loadSavedHighlights() {
@@ -2121,11 +2101,8 @@
   }
 
   // live reload
-  // Only /view pages seed <meta name="askw-src">; on those, poll the file's stat
-  // signature and reload when it settles on a new value, so edits from another
-  // editor/agent show up in real time. Reloads are deferred while the widget is
-  // busy (a stream in flight, or the answer panel open) so we never yank content
-  // mid-answer; the deferred reload fires when things go idle.
+  // Only /view pages (<meta name="askw-src">) poll the stat signature. Reloads are deferred while
+  // a stream is in flight or the answer panel is open.
   function metaSrc() {
     return metaValue('askw-src');
   }
@@ -2191,9 +2168,8 @@
   }
 
   // ============================================================ editing (⌘E)
-  // ⌘E turns a Markdown page into its source, drawn as Obsidian's Live Preview, and ⌘E again turns it back, re-rendered,
-  // at the same place. Everything else about editing — saving, conflicts, links — is the editor's (editor/src/main.ts);
-  // this side only opens it, hands it the page's place, and puts the page back.
+  // Saving, conflicts and links belong to the editor (editor/src/main.ts); this side opens it,
+  // hands over position and restores the page.
   function editableNote() {
     return document.body.getAttribute('data-askw-document-kind') === 'markdown' && !!reloadSrc && !!metaValue('askw-doc-token');
   }
@@ -2312,12 +2288,8 @@
     });
   }
 
-  // A plain HTML page that paints no background of its own used to sit on the
-  // window's material, which tinted it. The window is now a raw desktop blur, so
-  // such a page would put its text straight on the wallpaper. Give it the page
-  // canvas a browser would. Only at the top level — inside the vault shell the
-  // pane behind the reader supplies the tint — and never for Onyx's own
-  // reading shells, whose translucency is deliberate.
+  // The window is a raw desktop blur, so a page with no background gets the browser canvas. Top
+  // level only, and never Onyx's deliberately translucent reading shells.
   function guardTransparentCanvas() {
     if (window.top !== window || document.body.hasAttribute('data-askw-document-kind')) return;
     var clear = function (el) {
@@ -2347,10 +2319,9 @@
   function initPosition() {
     var source = documentSource();
     if (!source) return;
-    // A #fragment (a guide's "#predict" link) is where the reader asked to land, and a live reload puts back its own
-    // position: neither is overridden. A /view page brings its remembered position with it (<meta name="askw-scroll">),
-    // so it is taken before the first frame rather than jumped to after a fetch.
-    // initLiveReload has already taken the marker out of sessionStorage by now, and says so in reloadRestoring.
+    // Don't override a #fragment or a live reload's restored position. /view pages supply <meta
+    // name="askw-scroll"> for before first frame.
+    // initLiveReload already cleared the sessionStorage marker; it reports it in reloadRestoring.
     var reloading = reloadRestoring;
     try { reloading = reloading || !!sessionStorage.getItem('askw:reload'); } catch (e) {}
     if (!location.hash && !reloading && !pendingLanding) {

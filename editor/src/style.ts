@@ -1,10 +1,6 @@
-// The editor wears the reading page's look: its column, its body font, and its `--reader-*` colours, so ⌘E changes
-// what can be typed, not what the note looks like. These are the reader shell's own defaults (viewer.py,
-// `_reading_shell`); when the vault's reading styles are in force, markdown_theme.py gives the editor's heading, emphasis,
-// code, link and quote classes the vault's values too, from rules that outrank these.
-//
-// `body .askw-ed` carries one more element than CodeMirror's own scoped rules, so these win over its base theme
-// whichever stylesheet came last.
+// Editor wears the reading page's look (defaults from viewer.py `_reading_shell`, vault values
+// from markdown_theme.py).
+// `body .askw-ed` adds specificity so these beat CodeMirror's base theme regardless of order.
 const MONO = "ui-monospace,SFMono-Regular,Menlo,monospace";
 
 // A callout's colour by its type, from the reader's own `--callout-*` variables (viewer.py, `_CALLOUT_COLOURS`).

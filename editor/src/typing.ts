@@ -27,10 +27,8 @@ export function toggleWrap(mark: string): StateCommand {
   };
 }
 
-// Auto-pair: an opening character typed where nothing but space or a closer follows gets its closer, and a closer typed
-// in front of the same closer steps over it. A character typed over a selection wraps it and keeps it selected, so `=`
-// twice makes `==highlight==`. The Markdown marks pair only where they can open a span: not inside a word (an apostrophe,
-// snake_case), and not at the start of a line, where `*` and `_` begin a bullet or a rule.
+// Auto-pairs and wraps selections. Markdown marks pair only where they can open a span: not inside
+// a word or at line start.
 const PAIRS: Record<string, string> = { "(": ")", "[": "]", "{": "}", "'": "'", '"': '"', "*": "*", "_": "_", "`": "`" };
 const WRAP_ONLY: Record<string, string> = { "=": "=", "~": "~", "$": "$", "%": "%" };
 const STEP_OVER = new Set([")", "]", "}", "'", '"', "*", "_", "`"]);

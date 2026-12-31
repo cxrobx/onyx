@@ -1,9 +1,6 @@
-// Pasting formatted text (a web page, a document, a spreadsheet) puts in its Markdown, as Obsidian's "Convert pasted
-// HTML to Markdown" does by default: links, emphasis, headings, lists, tasks, tables, images and code. ⌘⇧V pastes the
-// plain text instead. So does anything whose HTML carries no formatting worth keeping (code copied from an editor or a
-// terminal comes as styled lines, which would come out double-spaced), and anything pasted into code.
-//
-// The HTML is parsed into an inert document (DOMParser), so nothing in it runs or loads.
+// Pasted formatted HTML becomes Markdown, except ⌘⇧V, styled code or unformatted HTML, and pasting
+// into code.
+// Parsed with inert DOMParser, so nothing runs or loads.
 import { syntaxTree } from "@codemirror/language";
 import { Extension, Prec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";

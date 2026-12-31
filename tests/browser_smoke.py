@@ -421,11 +421,8 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(page_errors, [])
 
     def test_a_selection_never_runs_into_pinned_chrome(self) -> None:
-        # Selecting a term beside an artifact's sticky contents rail selected the whole
-        # page above it. Pinned chrome sits beside the text on screen but before all of
-        # it in the DOM, so a drag that touched the rail or a sticky bar, or one begun on
-        # the bar's faded lower edge, ran from there to the pointer. Both engines; the app
-        # is WebKit.
+        # Regression: selecting beside sticky chrome selected everything above, because pinned
+        # chrome precedes the text in the DOM. Both engines; the app is WebKit.
         for engine in ("chromium", "webkit"):
             with self.subTest(engine=engine):
                 self._selection_stays_out_of_pinned_chrome(engine)
@@ -1690,12 +1687,10 @@ class BrowserSmokeTests(unittest.TestCase):
 
     @unittest.skipUnless(PLUGIN_ESBUILD.exists(), "needs the Obsidian plugin's dev dependencies (npm ci)")
     def test_plugin_sidebar_capture_runs_and_the_service_accepts_it(self) -> None:
-        # The capture only ever ran inside Obsidian, and each way it went wrong there is pinned here:
-        # a createSvg with a spaced class string (threw); a root-folder wrapper Obsidian doesn't have,
-        # under which AnuPpuccin's subfolder-inherit rule wiped every top-level colour; mounting on
-        # the black frame instead of inside the cream pane; and colours the scheme defines across
-        # lines, which a raw variable read keeps. The explorer is built as Obsidian builds it (a
-        # spacer opens every list) and styled the way AnuPpuccin's simple rainbow styles it.
+        # Pins capture bugs seen only in Obsidian: spaced createSvg class string, a nonexistent
+        # root-folder wrapper wiping colours, mounting on the frame instead of the pane, and
+        # multi-line colour variables.
+        # The explorer is built and styled as Obsidian and AnuPpuccin do.
         shim = self.root / "obsidian-shim.js"
         shim.write_text("export class TFolder {}\n", encoding="utf-8")
         bundle = subprocess.run(
@@ -2750,10 +2745,8 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(page_errors, [])
 
     def test_home_lists_each_conversation_once_with_its_lines_across_the_row(self) -> None:
-        # A follow-up is saved as an ask of its own naming the one it followed: home lists the conversation once, by its
-        # latest question, with how many asks it holds, while See all keeps every turn. Onyx.app's WebKit (17) gives each
-        # <button> align-items:flex-start, which neither Playwright engine does, so a row's lines shrank to their text
-        # there: the question ran off the page and the age sat against the title. The injected rule stands in for it.
+        # Follow-ups list once by latest question. Onyx.app's WebKit (17) gives <button>
+        # align-items:flex-start, unlike Playwright engines, so the injected rule stands in.
         notes = self.root / "vault"
         notes.mkdir()
         alpha = notes / "Alpha.md"
@@ -2976,10 +2969,8 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(page_errors, [])
 
     def test_command_p_finds_titles_and_passages_and_opens_one_at_its_section(self) -> None:
-        # ⌘P, as in Obsidian: one box over the window. Titles match as the query is typed; passages inside pages match
-        # by their words or their meaning (a stand-in for Ollama here), and ↩ opens one in the reader at its section,
-        # the reader held back until it is there. It opens with focus inside the reader too. Both engines: the app is
-        # WebKit.
+        # ⌘P: titles match as typed, passages by words or meaning (Ollama stand-in), ↩ opens at
+        # the section, and it works with focus in the reader. Both engines.
         fixture = search_fixture()
         notes = self.root / "vault"
         notes.mkdir()
@@ -3083,12 +3074,9 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(page_errors, [])
 
     def test_command_f_finds_words_in_the_page_and_steps_through_them(self) -> None:
-        # ⌘F, as in Safari and Obsidian: a bar over the reader that finds words in the page it shows and nowhere else (not
-        # text the page hides, not Onyx's own panel), whatever their case or accents, across a bold word but never from
-        # one paragraph into the next. ↩ and ⌘G step through them, each brought into view, a shut <details> opened for
-        # one; Escape leaves the current one selected, to ask about. Matches are highlights, so the page's HTML is never
-        # edited. The bar stays from page to page, counting without moving the page, and counts again when what the page
-        # shows changes. Both engines: the app is WebKit.
+        # ⌘F finds words only in the reader page's visible text, ignoring case and accents, across
+        # bold but not paragraphs; ↩ and ⌘G step, Escape keeps the selection. Highlights never
+        # edit the HTML. Both engines.
         filler = "".join(f"<p>Filler paragraph {i} of the page.</p>" for i in range(60))
         found = self.root / "find.html"
         found.write_text(
@@ -3220,10 +3208,8 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(page_errors, [])
 
     def test_command_e_edits_a_note_in_live_preview_saves_it_and_turns_back_at_the_same_place(self) -> None:
-        # ⌘E, as in Obsidian: the note turns into its own source, drawn as Live Preview (syntax hidden except where the
-        # cursor is), opened where the page was being read. It saves by itself a moment after typing stops; the file
-        # changing on disk meanwhile is taken in when nothing is unsaved, and asked about when something is. ⌘E again
-        # shows the page, re-rendered, at the same place. A link drawn as a link follows on click. Both engines.
+        # ⌘E editor: Live Preview at the same place, autosave, external changes taken in or asked
+        # about, ⌘E back, and link clicks. Both engines.
         filler = "".join(f"Filler paragraph {i} of the note.\n\n" for i in range(45))
         note = self.root / "edit.md"
         note.write_text(
@@ -3889,10 +3875,8 @@ class BrowserSmokeTests(unittest.TestCase):
                     browser.close()
 
     def test_tasks_tables_images_outline_and_find_all_work_while_editing(self) -> None:
-        # What the page shows, the editor shows too: ~~strikethrough~~, ==highlights==, and tasks whose boxes tick the
-        # file (on the page and in the editor); a table drawn as a table and an image as the picture until the cursor
-        # goes in. The outline lists the note's headings while it is edited, and ⌘F finds words anywhere in it, even
-        # where the editor has drawn nothing yet. Both engines.
+        # Editor parity with the page: strikethrough, highlights, task boxes that tick the file,
+        # tables, images, outline and ⌘F over undrawn text. Both engines.
         (self.root / "pic.png").write_bytes(_png(40, 30))
         filler = "".join(f"Filler paragraph {i} of the note.\n\n" for i in range(60))
         note = self.root / "rich.md"
@@ -4038,11 +4022,11 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(page_errors, [])
 
     def test_no_edit_is_lost_or_misfiled_when_the_note_moves_under_it(self) -> None:
-        # The failure paths an adversarial review (Codex, 2026-09-25) found, each driven for real:
-        # - a conflict still open when the page goes keeps the typing as a draft, offered back on the next ⌘E;
-        # - "Keep mine" writes the editor's text even when undo took it back to the last save;
-        # - a note whose text is three bytes a character still saves (keepalive's cap is on bytes);
-        # - a task box ticks the version the page shows, not the newer one live reload has seen but not yet shown.
+        # Failure paths from adversarial review:
+        # - a conflict open at page exit keeps the typing as a draft;
+        # - "Keep mine" writes even after undo to the last save;
+        # - three-byte-per-character notes still save (keepalive cap is bytes);
+        # - a task box ticks the version shown, not a newer unshown one.
         note, other = self.root / "moving.md", self.root / "aside.md"
         other.write_text("# Aside\n", encoding="utf-8")
         wide = self.root / "wide.md"
@@ -5265,10 +5249,9 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(page_errors, [])
 
     def test_a_link_that_leaves_onyx_opens_outside_it(self) -> None:
-        # The failure class: Onyx is a reader, and a link to a site loaded the site inside it — into the reader frame,
-        # or, from a note (whose link leaves the frame), over the whole window, chrome and all, with no address bar and
-        # no way but Back. The click is caught in the shell and in the page and asked for in a window of its own; the
-        # app hands that to the browser (leavesOnyx/createWebViewWith, Onyx.swift, and tests/test_external_links.py).
+        # Regression: site links loaded inside Onyx with no way out. They must open in a new
+        # window, which the app hands to the browser (leavesOnyx/createWebViewWith, Onyx.swift,
+        # tests/test_external_links.py).
         artifacts = self._tab_pages()
         one, two = artifacts / "Pages" / "one.html", artifacts / "Pages" / "two.html"
         local = f"/view?src={urllib.parse.quote(str(two))}&vault=html"
@@ -5757,10 +5740,8 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(page_errors, [])
 
     def test_a_cut_tab_widens_under_the_pointer_and_falls_back_smoothly(self) -> None:
-        # A pill whose title is cut widens at once as the pointer lands on it (360 px at most) while the others give way,
-        # and a title still cut rolls. The strip's width and place hold until the fall-back has finished, the widths
-        # always add up to it, and leaving eases from where the pills are: Meeting Copilot's version, which this ports,
-        # dropped the pill 47 px on the first frame of leaving. Only real pointer movement picks a pill. Both engines.
+        # A cut pill title widens on hover (max 360 px) and rolls; strip width holds, widths sum
+        # to it, leaving eases, and only real pointer movement picks. Both engines.
         artifacts = self._tab_pages()
         long_title = "An unusually long page title that runs well past what any one tab pill can show, and then keeps going"
         (artifacts / "Pages" / "long.html").write_text(f"<title>{long_title}</title><h1>Long</h1>", encoding="utf-8")

@@ -1,7 +1,6 @@
-// An image pasted or dropped into the editor becomes a file, as in Obsidian: the server writes it where Obsidian would
-// (the vault's attachment folder, POST /api/source/attachment) and the editor puts its link where it was pasted or
-// dropped. A pasted image is named as Obsidian names one, "Pasted image <date and time>"; a dropped file keeps its
-// name. Anything else pasted or dropped is left to the other handlers (paste.ts, CodeMirror's own).
+// A pasted or dropped image is written to the vault's attachment folder (POST
+// /api/source/attachment) and linked, named as Obsidian does. Other content goes to the other
+// handlers.
 import { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 

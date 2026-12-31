@@ -15,10 +15,8 @@ import math
 from typing import Any
 
 
-# The blur range the slider sweeps, ported from cxtasks (767a8fb). Past ~48 the
-# wallpaper turns to featureless smoke, which is the NSVisualEffectView look this
-# replaces; below 10 a slightly-clear window over a sharp desktop reads as a
-# rendering bug. The default 38% lands on 24.
+# Blur slider range: past ~48 the wallpaper is featureless smoke, below 10 it looks like a bug.
+# Default 38% lands on 24.
 BLUR_MIN = 10
 BLUR_MAX = 48
 # Each theme's opaque window colour. Must track --bg-primary below: the native
@@ -32,15 +30,9 @@ def blur_radius(transparency: float) -> int:
     return round(BLUR_MIN + t * (BLUR_MAX - BLUR_MIN))
 
 
-# The sidebar's readability floor. cxtasks lets its dark sidebar thin to 10% —
-# the Codex character — which is glass over a dark desktop and unreadable over a
-# bright one: seen over a green terminal block, where the labels washed out. The
-# NSVisualEffectView material used to lay a tint of its own under the pane; the
-# raw blur has none, so the pane's own alpha is all that stands between the text
-# and the desktop. The sidebar therefore never goes thinner than the alpha that
-# keeps its label text (--secondary) at WCAG AA 4.5:1 over the WORST backdrop
-# for the theme: pure white behind dark mode, pure black behind light. Derived
-# from the palette rather than tuned, so moving a token moves the floor with it.
+# Sidebar never thins below the alpha keeping --secondary text at WCAG AA 4.5:1 over the worst
+# backdrop (white for dark, black for light), since raw blur adds no tint. Derived from the
+# palette.
 SIDEBAR_TINT = {"dark": 43, "light": 255}  # --bg-sidebar (dark's brightest channel)
 SIDEBAR_LABEL = {"dark": 205, "light": 93}  # --secondary
 WORST_BACKDROP = {"dark": 255, "light": 0}

@@ -1,10 +1,6 @@
 /**
- * The right-sidebar panel: passage, streamed answer, evidence, follow-ups.
- *
- * `MarkdownRenderer.render` needs a live `Component` for the lifetime of what it
- * renders, so each repaint gets a fresh child component: render detached, swap
- * the node in, then unload the previous child. The last one is unloaded in
- * `onClose`.
+ * `MarkdownRenderer.render` needs a live `Component`, so each repaint gets a fresh child and
+ * unloads the previous; the last in `onClose`.
  */
 
 import {

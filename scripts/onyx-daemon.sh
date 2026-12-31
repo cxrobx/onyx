@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
-# Run the Onyx service headlessly, with no GUI app open.
-#
-# The native launcher ADOPTS any healthy service already on the port and only
-# terminates a server it spawned itself, so this daemon and the app coexist:
-# whichever starts first owns the port, and opening the app just attaches to
-# this one. When the app owns the port (it started before this daemon), we wait
-# rather than fight for the bind, and take over once it quits.
+# Runs the service headless. The launcher ADOPTS a healthy service and only stops one it spawned;
+# if the app owns the port, wait and take over when it quits.
 set -uo pipefail
 
 PORT="${ONYX_PORT:-8899}"

@@ -88,13 +88,8 @@ SNIPPET_LEN = 160
 # page shows 5 rows; a note whose subject appears nowhere else shows none, which is the honest answer and the reason
 # there is a floor at all: the pane says so rather than padding itself to twenty.
 RELATED_FLOOR = 0.45
-# Near enough to be the same content twice, and worth saying so about rather than opening again. A label that tells
-# someone two pages are the same has to be right whenever it appears, and over 1731 rows this marks 3.
-#
-# Measured, the score alone can't carry it: at 0.94 sat two different bass exercises, and the commonest real
-# duplicate in the vault — a note beside its own rendering, ``Jev.md`` and ``Jev.html`` — sits lower, at 0.87. So the
-# bar for score alone is set where the sample held nothing but true duplicates, and it is a backstop rather than the
-# main way in.
+# Score-only duplicate threshold, a backstop: a "same page" label must always be right, and real
+# duplicates can score as low as 0.87.
 DUPE_AT = 0.95
 # The main way in is the name, for a pair already reading as one subject. A name is only evidence when it is the
 # vault's name for one document rather than its word for a kind of file: ``proposal.typ`` sits in every client folder
@@ -433,10 +428,8 @@ class PassageIndex:
             data.headings.append(heading or "")
             data.texts.append(text or "")
             data.vecs.append(vec)
-        # These embeddings share a strong common direction — two unrelated passages of the author's vault still score
-        # 0.635 against each other — and the passages nearest that direction sit near everything, so a long, diffuse
-        # page (a playbook, a meeting transcript) turns up beside subjects it has nothing to do with. Holding each
-        # passage's cosine to the baseline is what lets the related pane take it back out.
+        # Embeddings share a strong common direction (unrelated passages score 0.635), so subtract
+        # each passage's baseline cosine in the related pane.
         data.mu = centroid(data.vecs)
         data.hub = [_dot(data.mu, vec) for vec in data.vecs] if data.mu else [0.0] * len(data.vecs)
         for page in data.pages:

@@ -1,20 +1,9 @@
 #!/bin/bash
-# Compile Onyx's app icon into Assets.car: a Liquid Glass icon for macOS 26 and later,
-# and the transparent gem for everything before it.
-#   ./launcher/icon/compile.sh <fill> <out-dir>      fill: none | system-light | system-dark
-#
-# Needs Xcode 26 (actool reads .icon only from 26 on), so it runs on GitHub's macos-26
-# runner (.github/workflows/icon.yml), not on a macOS 14 Mac. Its Assets.car is committed
-# as launcher/icon/Assets.car, and build-app.sh copies that in.
-#
-# Tahoe draws every app icon as a rounded square; an icon without one sits in a grey
-# square macOS adds. Older macOS reads Assets.car before CFBundleIconFile, and a car
-# compiled for older targets carries actool's flattened copy of the .icon, tile and all,
-# which then replaces the transparent gem there. A classic AppIcon.appiconset of the same
-# name doesn't stop it, and neither does MIN_TARGET=26.0: both tried 2026-09-23 on
-# macOS 14, and both showed the tile. Shipping this car means the tile on every macOS.
-# Chosen 2026-09-23: system-dark, MIN_TARGET 13.0, committed as launcher/icon/Assets.car
-# with its source in launcher/icon/AppIcon.icon.
+# Compiles the icon into Assets.car (Liquid Glass for macOS 26+):
+#   ./launcher/icon/compile.sh <fill> <out-dir> fill: none | system-light | system-dark
+# Needs Xcode 26, so runs on GitHub's macos-26 runner (.github/workflows/icon.yml).
+# Shipping this car shows the tile on every macOS, even older ones; neither AppIcon.appiconset nor
+# MIN_TARGET=26.0 prevents it. Chosen: system-dark, MIN_TARGET 13.0.
 set -euo pipefail
 
 FILL="${1:?fill: none | system-light | system-dark}"

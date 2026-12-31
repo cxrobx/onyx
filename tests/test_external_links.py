@@ -97,10 +97,8 @@ class ExternalLinkTests(unittest.TestCase):
         app_schemes = set(re.findall(r'"(\w+)"', re.search(r'if \[(.*?)\]\.contains\(scheme\)', self.swift).group(1)))
         self.assertEqual(shell_schemes, app_schemes)
         self.assertIn("u.origin!==location.origin", rule.group(1))
-        # Caught in the shell and in the page it shows, on a plain click and a middle one, and on the way
-        # up (no capture flag): a page that handles its own link has already said so, and is left alone.
-        # In the app it steps aside entirely — the app's own policy takes the click, and two layers acting
-        # on one click would open the browser twice.
+        # Catch plain and middle clicks on the way up, leaving pages that handle their own links
+        # alone. In the app it steps aside, or the browser would open twice.
         self.assertTrue(re.search(r"function extClick\(e\)\{if\(native\|\|", TABS_JS),
                         "the shell no longer leaves the click to the app")
         self.assertIn("document.addEventListener('click',extClick);", TABS_JS)

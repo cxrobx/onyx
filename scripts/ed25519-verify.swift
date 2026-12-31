@@ -1,10 +1,8 @@
-// Checks a Sparkle update's EdDSA signature against the public key the app carries (SUPublicEDKey in
-// launcher/Info.plist). Sparkle's own sign_update --verify needs the private key, so it cannot say whether
-// what shipped is verifiable by the apps already installed; this needs only the public half.
-//
-//   ed25519-verify <base64 public key> <file> <base64 signature>     exit 0 valid, 1 invalid, 2 bad input
-//
-// scripts/verify-update-feed.sh compiles and runs it (swiftc, CryptoKit; nothing to install).
+// Verifies a Sparkle EdDSA signature with only the public key (SUPublicEDKey in
+// launcher/Info.plist); sign_update --verify needs the private one.
+//   ed25519-verify <base64 public key> <file> <base64 signature> exit 0 valid, 1 invalid, 2 bad
+//   input
+// Run by scripts/verify-update-feed.sh.
 import CryptoKit
 import Foundation
 

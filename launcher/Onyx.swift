@@ -1,8 +1,5 @@
-// Onyx — resilient macOS launcher.
-//
-// Production builds ship the FastAPI service as a bundled executable. A
-// checkout-local runtime remains as a development fallback, but the installed
-// app never depends on ~/Projects/ask-widget or its .venv.
+// Production ships the FastAPI service bundled; the checkout runtime is a dev fallback, and the
+// installed app never depends on ~/Projects/ask-widget or its .venv.
 import Cocoa
 import Darwin
 import Sparkle
@@ -112,17 +109,10 @@ private let launchBaseDefaultsKey = "launchBaseRGB"
 /// `defaults write com.cx.onyx customIcon -bool false` keeps the shipped icon (and removes the custom one).
 private let customIconDefaultsKey = "customIcon"
 
-/// Gives the app the transparent gem as its custom icon, the one Finder's Get Info paste sets.
-///
-/// The shipped icon (Assets.car) is the gem on a dark square, because macOS 26 draws every
-/// bundle icon as a rounded square and puts a free-standing one in a grey square of its own.
-/// A custom icon overrides that on every macOS, so the gem stands alone again. It is set on the
-/// installed app after Gatekeeper has opened it, never in the download: it writes `Icon\r` and a
-/// Finder-info attribute into the bundle, which `codesign --verify` then reports, as it does for any
-/// custom app icon. When the bundle isn't writable (a shared /Applications, App Translocation), the
-/// call fails and the dark square stays: that is the fallback. An update replaces the bundle and
-/// its first launch sets the icon again. Sparkle installs over a bundle that carries the icon without
-/// complaint: tested 2026-09-30 with a signed copy that had set it.
+/// Sets the transparent gem as a custom icon, overriding macOS 26's rounded square. Only set on the
+/// installed app, never in the download, since it writes into the bundle and `codesign --verify`
+/// reports it.
+/// If the bundle isn't writable it fails and the dark square stays; updates re-set it.
 private func adoptCustomIcon() -> String {
     let bundle = Bundle.main.bundleURL
     guard bundle.pathExtension == "app" else { return "not an app bundle" }
@@ -154,15 +144,9 @@ private func appearance(forTheme theme: String?) -> NSAppearance? {
     }
 }
 
-/// WebKit's stock right-click menu — "Reload" and "Inspect Element", or "Open
-/// Link in New Window" on a sidebar row — can't be styled, so Onyx draws its own
-/// (static/app-menu.js) and this suppresses the stock one wherever a page did
-/// not claim the event: the cxtasks rule (its gotcha #9). Two places keep it:
-/// editable fields, where cut/copy/paste and spelling live, and a document in
-/// the reader, whose links, media and selected text carry the document's own
-/// actions (Copy Link, Copy Image, Copy). It listens on `window` in the bubble
-/// phase, so every page handler has had its turn first. tests/browser_smoke.py
-/// runs this exact source.
+/// Suppresses WebKit's stock menu where a page didn't claim the event (Onyx draws its own,
+/// static/app-menu.js), except editable fields and reader documents.
+/// Bubble phase so page handlers run first. tests/browser_smoke.py runs this exact source.
 private let stockMenuGuard = """
 window.addEventListener('contextmenu', (event) => {
   if (event.defaultPrevented) return;
@@ -178,33 +162,13 @@ window.addEventListener('contextmenu', (event) => {
 
 // MARK: - Window glass
 
-/// Blur the desktop behind the window with a radius we choose.
-///
-/// `NSVisualEffectView` is not a blur. It is a material — Apple's radius, tint
-/// and saturation boost welded into one enum case with no dial on any of it —
-/// and in dark mode `.underWindowBackground` reads as flat milky grey that eats
-/// the colour and the shape of whatever is behind the window. The transparency
-/// slider only ever moved the tint painted on top; the smear underneath was
-/// fixed. `CGSSetWindowBackgroundBlurRadius` is a plain Gaussian at a radius we
-/// pass in, with no material, so the wallpaper stays itself and the page's
-/// pane tints (`--pane-alpha` …) are the only thing colouring it. Ported from
-/// cxtasks 767a8fb / cxmail 70087f5.
-///
-/// It is a private WindowServer symbol, so it is resolved with `dlsym` and never
-/// linked: a macOS that stops exporting it gives `nil`, not a dyld abort, and
-/// the window falls back to the material this app shipped before. Mac App Store
-/// distribution was never on the table for a launcher that spawns CLIs.
-///
-/// Switching blur source moved three jobs onto us that the material did for free:
-/// - **The launch gap.** A clear window around an empty WebView is bare
-///   wallpaper and three floating traffic lights. The window boots OPAQUE and the
-///   page arms glass after its first paint (`glass_script` in launcher_ui.py).
-/// - **The window's edges.** Clear to alpha 0.01, not 0, or AppKit chamfers the
-///   corners against the shadow; invalidate the shadow on every opacity flip; drop
-///   the radius to 0 BEFORE going opaque, or one frame paints a grey halo.
-/// - **Reduce Transparency.** A raw CGS blur reads no accessibility setting. It is
-///   read live, observed, and pins the window opaque whatever the slider says;
-///   the page pins its CSS alphas the same way.
+/// Blur with a chosen radius via private `CGSSetWindowBackgroundBlurRadius`, because
+/// `NSVisualEffectView` is a fixed milky material. Resolved with `dlsym`, never linked, with
+/// material fallback.
+/// Boot OPAQUE and arm glass after first paint (`glass_script` in launcher_ui.py).
+/// Clear to alpha 0.01, not 0, invalidate the shadow on opacity flips, and drop radius to 0 BEFORE
+/// going opaque.
+/// Raw blur ignores Reduce Transparency, so observe it and pin opaque (page CSS too).
 private final class WindowGlass {
     private typealias ConnectionFn = @convention(c) () -> Int32
     private typealias SetBlurFn = @convention(c) (Int32, UInt32, Int32) -> Int32
@@ -334,16 +298,8 @@ private extension Int {
 
 // MARK: - Swipe cover
 
-/// A picture of the page a back/forward swipe landed on, held over the WebView
-/// until the reader has painted it.
-///
-/// WebKit's swipe slides in a snapshot of the page it is going to and lifts the
-/// snapshot once the MAIN frame has painted. Every Back and Forward in Onyx moves
-/// the reader frame, so WebKit lifted it while the reader still held the page
-/// just left: after every swipe that page showed for a frame, 70–600 ms after
-/// the slide ended, and read as a reload. Measured on the real window at 45 fps.
-/// It never takes a click: the page underneath keeps the mouse, as it keeps the
-/// scroll, and is only transparent while covered.
+/// Picture held over the WebView after a swipe until the reader paints: WebKit lifts its snapshot
+/// on the MAIN frame paint, flashing the old page. Never takes clicks.
 private final class SwipeCover: NSView {
     init(image: CGImage, frame: NSRect) {
         super.init(frame: frame)
@@ -803,13 +759,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         }
     }
 
-    /// The version a background service is running when it is not this app's, and this app is the one it is run from.
-    ///
-    /// `scripts/onyx-daemon.sh` runs the service from /Applications/Onyx.app and keeps it across the app quitting. An
-    /// update replaces the app's files, not that process: it carries on running the old code and this app, which
-    /// adopts any healthy service on the port, would show its pages. So a service reporting another version than the
-    /// app's is restarted, once per launch. A copy of the app run from anywhere else (a build in launcher/build, a
-    /// disk image) never touches it: that service was started from a different app.
+    /// An update replaces files but not the running daemon (`scripts/onyx-daemon.sh`), so restart a
+    /// service reporting another version once per launch.
+    /// Only the copy in /Applications does this.
     private func staleBackgroundServiceVersion(reported: String?) -> String? {
         // Both sides resolved the same way: resolvingSymlinksInPath rewrites /private/tmp to /tmp, so one side alone
         // would miss a bundle that sits under a symlinked folder.
@@ -1082,10 +1034,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         configuration.userContentController.addScriptMessageHandler(
             self, contentWorld: .page, name: "askwChrome"
         )
-        // WebKit does not consistently expose the Clipboard API to localhost
-        // pages. Give interactive local HTML a browser-compatible writeText()
-        // backed by the native pasteboard. The message handler replies with a
-        // Promise, matching the standard Clipboard API contract.
+        // WebKit doesn't reliably expose the Clipboard API to localhost, so writeText() is backed
+        // by the native pasteboard.
         configuration.userContentController.addUserScript(WKUserScript(
             source: """
             (() => {
@@ -1128,10 +1078,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
         view.navigationDelegate = self
         view.uiDelegate = self
         view.allowsBackForwardNavigationGestures = true
-        // The window supplies the desktop blur (WindowGlass) and the page only
-        // alpha-aware pane tints, so the WebView must paint nothing of its own.
-        // A CSS backdrop-filter cannot see past the WebView, so transparency
-        // without the native blur would expose a sharp, unreadable desktop.
+        // The window supplies the desktop blur (WindowGlass), so the WebView paints nothing; CSS
+        // backdrop-filter can't see past it.
         view.underPageBackgroundColor = .clear
         view.setValue(false, forKey: "drawsBackground")
         view.load(URLRequest(url: URL(string: "\(baseURL)/")!))
@@ -1328,16 +1276,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate,
             return
         }
         if message.name == "askwDrag" {
-            // A WebView swallows the mouse, so the only thing AppKit will drag
-            // the window by is the thin band of title bar over the page. The
-            // shell hands the mouse-down straight back and the window drags by
-            // its own chrome instead — what `data-tauri-drag-region` does for
-            // cxtasks and cxmail, and the way their Tauri does it (tao's
-            // drag_window): drag by NSApp's current event, whatever the page
-            // took to report it. On a Force Touch trackpad that is a pressure
-            // event, which keeps arriving while the finger is down and cannot
-            // start a drag, so it stands in a mouse-down at the pointer. A check
-            // for a mouse-down here refused every drag on the trackpad.
+            // Drag the window from the page using NSApp's current event. On Force Touch it is a
+            // pressure event, so stand in a mouse-down; requiring a mouse-down refused every
+            // trackpad drag.
             guard message.frameInfo.isMainFrame, var event = NSApp.currentEvent else {
                 replyHandler(false, nil)
                 return

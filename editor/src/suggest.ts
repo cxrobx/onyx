@@ -1,9 +1,5 @@
-// Obsidian's suggesters, from the edited note's own vault (the /api/source/* routes, which send names, never text):
-//   `[[`       the notes it can link to, narrowed as the name is typed;
-//   `[[Note#`  that note's headings, and `[[#` this one's;
-//   `#`        the tags the vault uses, the most used first.
-// Enter or Tab puts the pick in (a link steps past its `]]`, a tag adds a space); Escape, or typing on, leaves what was
-// typed.
+// Suggesters for `[[`, `[[Note#`, `[[#` and `#` from the note's vault (the /api/source routes send
+// names, never text). Enter or Tab inserts the pick.
 import { acceptCompletion, autocompletion, Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorState, Extension, Prec } from "@codemirror/state";

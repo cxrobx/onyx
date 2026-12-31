@@ -1,8 +1,5 @@
-// A list item hangs, as Obsidian draws it: its wrapped lines, and the lines of it after the first (Shift+Enter's), start
-// under its text rather than back under its bullet. How far in that is depends on the indent, the marker and the task
-// box as drawn, so it is measured, not counted: each item line's lead, and each continuation line's own indent, which
-// it takes back so its text lines up with its item's. A line's leading tabs are boxed: a tab is drawn to the next tab stop,
-// so one shifted by the hang would draw a different width than was measured.
+// Hanging indent for list items, measured rather than counted. Leading tabs are boxed, since a tab
+// shifted by the hang would draw a different width than measured.
 import { syntaxTree } from "@codemirror/language";
 import { Range, StateEffect, StateField, Text } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate } from "@codemirror/view";

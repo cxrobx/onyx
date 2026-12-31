@@ -1,8 +1,5 @@
-// Folding, as Obsidian's two defaults ("Fold heading", "Fold indent") have it: a heading folds its section, up to the
-// next heading as high or higher, and a list item folds what sits under it. The arrow sits in the margin to the left of
-// the text, shown faintly while the pointer is over the note, fully over the arrow, and always on a folded line; a
-// folded line ends in "…", and a click on either opens it. CodeMirror's Markdown parser would also fold code blocks
-// and quotes, which Obsidian doesn't, so those are turned off where the language is built (main.ts).
+// Folding like Obsidian's "Fold heading" and "Fold indent". CodeMirror would also fold code blocks
+// and quotes, which Obsidian doesn't, so main.ts turns those off.
 import { codeFolding, ensureSyntaxTree, foldable, foldedRanges, foldEffect, foldGutter, foldKeymap, foldService, syntaxTree, unfoldEffect } from "@codemirror/language";
 import { EditorState, Extension } from "@codemirror/state";
 import { EditorView, keymap, ViewPlugin, ViewUpdate } from "@codemirror/view";

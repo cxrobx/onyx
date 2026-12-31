@@ -1,10 +1,6 @@
 /**
- * Obsidian keeps its colour mode as a class on <body>, `theme-light` or `theme-dark`, and every theme keys its
- * variables on it. Onyx can wear either of a vault's modes (its Color theme setting), so the plugin measures the one
- * Obsidian isn't showing too: it flips the class, reads, and flips it back, all in one synchronous run. Nothing paints
- * in between, so the window never shows the other mode; only the computed styles do. (A nested `.theme-dark` wrapper
- * can't stand in: Obsidian declares its semantic variables on body from the mode's base colours, and a child inherits
- * them already resolved.)
+ * To measure the other colour mode, flip the body class, read and flip back synchronously, so
+ * nothing paints in between. A nested `.theme-dark` wrapper doesn't work.
  */
 
 /** Runs `read` with the body in its other colour mode, then puts the class back. Undefined without a mode class. */

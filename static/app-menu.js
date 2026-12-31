@@ -1,25 +1,10 @@
-/* Onyx's rendered right-click menu, shared by the app's own pages.
- *
- * WebKit's menu can't be styled — AppKit draws it, and a page only picks light
- * or dark — so, as in cxtasks (its gotcha #9) and cxnotes, Onyx draws its menus
- * itself, from the app's theme tokens: a page that loads this must carry
- * launcher_ui.theme_style. The native app suppresses WebKit's menu wherever a
- * page did not claim the event (Onyx.swift); OnyxMenu.open is how a page
- * claims it. The look is cxtasks' Menu.tsx, so a right-click reads the same in
- * both apps.
- *
- * Option-key variants. Finder swaps "Copy" for "Copy as Pathname" while ⌥ is
- * held; an item's `alt` is the item shown in its place. Both come from the
- * caller and the menu only picks which to show; an alt shares its item's
- * `enabled`, so the two can never disagree.
- *
- * What leaving NSMenu costs, done by hand below: staying inside the window
- * (flip and clamp), keyboard navigation, and dismissal.
- *
+/*
+ * Onyx's own right-click menu (WebKit's can't be styled); pages must carry
+ * launcher_ui.theme_style, and OnyxMenu.open claims an event. An item's `alt` shows while ⌥ is
+ * held and shares its `enabled`.
  *   OnyxMenu.open({items, x, y, label, onSelect(id), onClose(), returnFocus})
  *     items: [{id, label, enabled?, checked?, alt?: {id, label}} | {separator: true}]
- *     checked: a pick among several (the tab bar's list); true draws the check, in a gutter every such row keeps
- *   OnyxMenu.toast(text, tone)   tone 'bad' for an error
+ *   OnyxMenu.toast(text, tone) tone 'bad' for an error
  */
 (function () {
   'use strict';
@@ -198,10 +183,8 @@
       e.stopPropagation();
       close(true);
     } else if (e.key === 'Enter' || e.key === ' ') {
-      // Activate here rather than through the button: its own Return rides on
-      // keypress, and Chromium sends none while ⌥ is down (cxnotes gotcha #22),
-      // so Return on a highlighted "Copy Path" would do nothing. Cancelling also
-      // keeps the plain case to one fire.
+      // Activate here: the button's Return rides on keypress, which Chromium omits while ⌥ is down
+      // (cxnotes gotcha #22). Cancelling keeps the plain case to one fire.
       e.preventDefault();
       if (at >= 0) pick(list[at], true);
     }

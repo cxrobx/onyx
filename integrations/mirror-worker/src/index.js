@@ -122,8 +122,8 @@ async function upload(request, env, id) {
     if (existing !== null) return await compareStored(existing, bytes);
     if (await inboxFull(env.BUCKET)) return empty(429, { "Retry-After": "60" });
 
-    // R2 accepts HTTP conditional Headers in onlyIf: If-None-Match: * creates
-    // only when absent; a failed precondition returns null, never overwrites.
+    // R2 accepts conditional Headers in onlyIf: If-None-Match: * creates only when absent, and a
+    // failed precondition returns null, never overwrites.
     // https://developers.cloudflare.com/r2/api/workers/workers-api-reference/#conditional-operations
     // https://datatracker.ietf.org/doc/html/rfc7232#section-3.2
     const created = await env.BUCKET.put(key, bytes, {

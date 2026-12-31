@@ -1,7 +1,5 @@
-// The changes that turn one version of a note into another, line by line (Myers' diff), for taking in a version written
-// on disk while the editor is open. Each changed run of lines is its own change, so a cursor between two of them stays
-// where it was; a single change from the first difference to the last would carry it off (an agent that edits two
-// places at once did, in the browser suite).
+// Line diff (Myers) applying an on-disk version to the open editor; each changed run is separate
+// so cursors between them stay put.
 import type { ChangeSpec } from "@codemirror/state";
 
 // Past this much work the note is taken in as one change, as it was before this existed.

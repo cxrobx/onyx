@@ -1,10 +1,6 @@
 /**
- * Capturing what the reader has selected, in either of Obsidian's two panes.
- *
- * Source mode and Live Preview expose a CodeMirror `Editor`, which gives exact
- * selection offsets and the surrounding paragraph by line. Reading view has no
- * editor, so the DOM selection is used and the paragraph comes from the nearest
- * block element, matching what the browser widget does on a /view page.
+ * Captures the selection: the CodeMirror `Editor` in source/Live Preview, the DOM selection in
+ * Reading view.
  */
 
 import { FileSystemAdapter, MarkdownView, type App, type Editor, type TFile } from "obsidian";

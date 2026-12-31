@@ -68,12 +68,8 @@ function row(parent: HTMLElement, kind: "folder" | "file", path: string, extra =
 }
 
 /**
- * Measure the file explorer after the vault's theme and snippets resolve. Reads styles only — never note contents.
- *
- * The copy has Obsidian's own shape (see list/row), and sits inside the real explorer pane when one is open, so the
- * pane's background and every ancestor-scoped rule (a border layout's cream pane inside a black frame) resolve as
- * they do there. With no explorer open, it gets the same chain of workspace wrappers in the left sidebar.
- * `measureOther` measures the other colour mode as well (color-mode.ts).
+ * Reads styles only, never note contents. The copy mirrors Obsidian's explorer structure so
+ * ancestor-scoped rules resolve as in the real pane. `measureOther` also measures the other mode.
  */
 export function captureSidebarTheme(app: App, measureOther = false): SidebarThemeCapture {
   let mount = document.querySelector<HTMLElement>(LIVE);

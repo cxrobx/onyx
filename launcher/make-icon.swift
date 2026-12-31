@@ -1,6 +1,4 @@
-// Draws the Onyx app icon (1024×1024 PNG): the gem in onyx-gem.png alone on
-// a transparent canvas — no tile — sized like Chris's custom Obsidian icon,
-// whose stone is 56% of the canvas height, centred.
+// Draws the Onyx icon: the gem alone on a transparent 1024×1024 canvas, 56% of height, centred.
 //   make-icon <out.png> <gem.png>
 import AppKit
 
