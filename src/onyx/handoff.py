@@ -96,8 +96,3 @@ def open_in_provider(provider: str, folder: Path, prompt: str) -> None:
     subprocess.Popen(
         cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
-
-
-def open_in_claude(folder: Path, prompt: str) -> None:
-    """Backward-compatible Claude handoff."""
-    open_in_provider("claude", folder, prompt)

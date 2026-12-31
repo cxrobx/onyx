@@ -37,8 +37,6 @@ ACCOUNTS = (
     R2_ACCESS_KEY_ID,
     R2_SECRET_ACCESS_KEY,
 )
-# What publishing needs. The read token and Worker URL are the phone's (pairing), not the Mac's.
-PUBLISH_ACCOUNTS = (MASTER_KEY, R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY)
 PAIR_ACCOUNTS = (MASTER_KEY, READ_TOKEN, WORKER_URL)
 
 _NOT_FOUND = 44  # `security`'s exit status for "the specified item could not be found"

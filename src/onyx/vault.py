@@ -60,7 +60,6 @@ ATTACHMENT_EXTENSIONS = set(viewer.ASSET_CONTENT_TYPES)
 MAX_ENTRIES = 20_000
 MAX_DEPTH = 24
 DEFAULT_ATTACHMENT_FOLDER = "Other/Attachments"
-VAULT_KINDS = ("notes", "html")
 
 _TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title\s*>", re.IGNORECASE | re.DOTALL)
 _TITLE_SCAN_BYTES = 64 * 1024
