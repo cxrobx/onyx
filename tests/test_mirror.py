@@ -69,7 +69,7 @@ def enable(data_dir: Path, include: str = '["Notes"]') -> None:
     (data_dir / "mirror.toml").write_text(f"enabled = true\ninclude = {include}\n", encoding="utf-8")
 
 
-# -- a stand-in for the builder, and a store that remembers what it was asked ---------------------------
+# a stand-in for the builder, and a store that remembers what it was asked
 
 @dataclass(frozen=True)
 class Obj:
@@ -179,7 +179,7 @@ def run_cli(argv: list[str], *, secrets, data_dir: Path, stdin: str = "") -> tup
     return code, out.getvalue(), err.getvalue()
 
 
-# -- gate 1: inert without its config ------------------------------------------------------------------
+# gate 1: inert without its config
 
 class InertTests(MirrorTestCase):
     def test_mirror_is_inert_without_its_config(self) -> None:
@@ -278,7 +278,7 @@ class InertTests(MirrorTestCase):
         self.assertIn("pip install onyx[mirror]", str(caught.exception))
 
 
-# -- wire format v1 ------------------------------------------------------------------------------------
+# wire format v1
 
 @needs_extra
 class CryptoTests(MirrorTestCase):
@@ -341,7 +341,7 @@ class PairingTests(MirrorTestCase):
         self.assertEqual(body, {"u": pairing["u"], "t": pairing["t"], "k": VECTORS["master_key_b64url"]})
 
 
-# -- the publisher -------------------------------------------------------------------------------------
+# the publisher
 
 @needs_extra
 class PublishTests(MirrorTestCase):
@@ -669,7 +669,7 @@ class PublishTests(MirrorTestCase):
         waiter.join()
 
 
-# -- gate 5: credentials -------------------------------------------------------------------------------
+# gate 5: credentials
 
 class CredentialTests(MirrorTestCase):
     def sentinels(self) -> dict[str, str]:
@@ -850,7 +850,7 @@ class CredentialTests(MirrorTestCase):
         self.assertIn("r2_bucket", str(caught.exception))
 
 
-# -- the command line ----------------------------------------------------------------------------------
+# the command line
 
 def valid_values() -> dict[str, str]:
     return {
@@ -1124,7 +1124,7 @@ class CliTests(MirrorTestCase):
         self.assertNotIn("cloudflarestorage", out + err)
 
 
-# -- the look: the phone wears what the Mac app wears ---------------------------------------------------
+# the look: the phone wears what the Mac app wears
 
 LOOK_VECTORS = json.loads((Path(__file__).parent / "fixtures" / "mirror_look_vectors.json").read_text(encoding="utf-8"))
 # A reading-view and explorer snapshot, in the shape the Obsidian plugin posts (markdown_theme / sidebar_theme).
@@ -1230,7 +1230,7 @@ class LookTests(MirrorTestCase):
         self.assertEqual(self.read_index(store)["look"]["vault"]["mode"], "dark")
 
 
-# -- the signer and the R2 client ----------------------------------------------------------------------
+# the signer and the R2 client
 
 AWS_KEY, AWS_SECRET = "AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 AWS_DATE = "20130524T000000Z"
@@ -1401,7 +1401,7 @@ class R2StoreTests(unittest.TestCase):
             self.assertEqual(store.list_ids(), [])
 
 
-# -- gate 8: nothing private in the repository ---------------------------------------------------------
+# gate 8: nothing private in the repository
 
 _PLACEHOLDER = re.compile(r"example|your[-_ ]|placeholder|xxxx|[<>{}$]", re.IGNORECASE)
 _HOSTS = (

@@ -30,7 +30,6 @@
   var MAX_HIGHLIGHT_INDEX = 250000;
   var PANEL_W = 380;
 
-  // ---- state ----
   var folder = null;
   var defaultFolder = null;
   var recentFolders = [];
@@ -51,14 +50,14 @@
   var currentRequestId = null, lastRequestBody = null, lastCacheKey = null;
   var currentRequestMode = 'generated', historyOrigin = null;
   var requestCitations = [], requestTrace = [];
-  // ---- live reload (only on /view pages, which seed askw-src) ----
+  // live reload (only on /view pages, which seed askw-src)
   var reloadSrc = null, reloadSig = null, reloadSeen = null, reloadPending = false;
   var reloadRestoring = false;   // this load is one live reload (or the editor) asked for, and it puts back its own place
   var landingReload = false;     // leaving for a reload that lands the page itself (back from the editor)
-  // ---- editing (⌘E on a Markdown page; the editor is static/onyx-editor.js, loaded on first use) ----
+  // editing (⌘E on a Markdown page; the editor is static/onyx-editor.js, loaded on first use)
   var editSession = null, editOpening = false, editorScript = null;
 
-  // ---- DOM refs ----
+  // DOM refs
   var triggerEl, menuEl, askWrap, askInput;
   var panelEl, panelTitle, panelSel, panelTools, panelBody, claudeBtn, stopBtn, retryBtn, historyBtn;
   var followWrap, followInput, followGo;
@@ -66,7 +65,6 @@
   var chatsEl, chatsCount, chatsListEl, chatsRows, highlightsSection, highlightsRows, highlightsToggle;
   var pageChats = [], savedHighlights = [], highlightsOn = false, markedPassages = [], highlightOverlay = null;
 
-  // ============================================================ styles
   var CSS = [
     '.askw-root{all:revert;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","Helvetica Neue",sans-serif;color:#0d0d0d;line-height:1.5;-webkit-font-smoothing:antialiased;--askw-accent:#d43b35;--askw-accent-hover:#b72e29;--askw-line:rgba(0,0,0,.10);--askw-soft:rgba(0,0,0,.055);}',
     '.askw-root *{box-sizing:border-box;}',
@@ -532,9 +530,9 @@
     } : { prefix: '', suffix: '' };
   }
 
-  // ============================================================ build DOM
+  // build DOM
   function build() {
-    // --- automatic selection affordance ---
+    // automatic selection affordance
     triggerEl = document.createElement('button');
     triggerEl.type = 'button';
     triggerEl.className = 'askw-root askw-trigger';
@@ -551,7 +549,7 @@
       showMenu(rect.left, rect.bottom + 6);
     });
 
-    // --- context menu ---
+    // context menu
     menuEl = document.createElement('div');
     menuEl.className = 'askw-root askw-menu';
     menuEl.setAttribute('role', 'dialog');
@@ -632,7 +630,7 @@
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitAsk(); }
     });
 
-    // --- answer panel ---
+    // answer panel
     panelEl = document.createElement('div');
     panelEl.className = 'askw-root askw-panel';
     panelEl.setAttribute('role', 'dialog');
@@ -690,7 +688,7 @@
       if (!e.ctrlKey && !panelCanScroll(e.target, e.deltaX, e.deltaY)) e.preventDefault();
     }, { passive: false });
 
-    // --- folder pill + picker ---
+    // folder pill + picker
     pillEl = document.createElement('button');
     pillEl.type = 'button';
     pillEl.className = 'askw-root askw-pill';
@@ -729,7 +727,7 @@
       });
     }
 
-    // --- the page's chats: a bubble in the corner, and the list it opens ---
+    // the page's chats: a bubble in the corner, and the list it opens
     chatsEl = document.createElement('button');
     chatsEl.type = 'button';
     chatsEl.className = 'askw-root askw-chats';
@@ -896,7 +894,7 @@
     }).catch(function (e) { toast(e.message || 'Could not save highlight.'); });
   }
 
-  // ============================================================ panel
+  // panel
   var EYEBROW = { eli5: 'ELI5', prove: 'Prove it', ask: 'Your question' };
 
   function openPanel(action) {
@@ -948,7 +946,7 @@
     maybeApplyReload();
   }
 
-  // ---- conversation transcript (grows in the panel body as follow-ups arrive) ----
+  // conversation transcript (grows in the panel body as follow-ups arrive)
   function resetConversation() { transcript = []; liveEl = null; }
 
   function renderConversation() {
@@ -1039,7 +1037,7 @@
     else showError(msg);
   }
 
-  // ---- follow-up composer ----
+  // follow-up composer
   // It grows with what you type, up to four lines, and drags taller by the grip
   // in its corner. The height you drag it to is the least it keeps through
   // typing and sending, for the rest of this page's answers.
@@ -1229,7 +1227,7 @@
   }
   function prettyTool(t) { return String(t).replace(/_/g, ' '); }
 
-  // ============================================================ cache
+  // cache
   function djb2(s) {
     var h = 5381;
     for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
@@ -1270,7 +1268,7 @@
     } catch (e) {}
   }
 
-  // ============================================================ streaming
+  // streaming
   // A top-level action (ELI5 / Prove it / Ask) opens the panel and starts a new
   // conversation. Follow-ups reuse the same panel + selection via submitFollowup.
   function start(action, question, options) {
@@ -1868,7 +1866,6 @@
     restoreHistory(item, 'continue');
   }
 
-  // ============================================================ folder
   function commitFolder(f) {
     folder = f;
     try { localStorage.setItem('askw:folder', f); } catch (e) {}
@@ -2123,7 +2120,7 @@
     document.addEventListener('visibilitychange', refresh);
   }
 
-  // ============================================================ live reload
+  // live reload
   // Only /view pages seed <meta name="askw-src">; on those, poll the file's stat
   // signature and reload when it settles on a new value, so edits from another
   // editor/agent show up in real time. Reloads are deferred while the widget is
@@ -2506,7 +2503,7 @@
     window.addEventListener('blur', stopLettingThrough);
   }
 
-  // ============================================================ global events
+  // global events
   function wire() {
     var debounce = null;
     watchPinnedChrome();
@@ -2617,7 +2614,6 @@
     } catch (e) {}
   }
 
-  // ============================================================ boot
   function boot() {
     initPageOnly();
     injectStyle();

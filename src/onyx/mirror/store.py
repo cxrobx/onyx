@@ -129,7 +129,7 @@ class LocalDirStore:
         (self.dir / "in" / name).unlink(missing_ok=True)
 
 
-# -- SigV4 ---------------------------------------------------------------------------------------------
+# SigV4
 
 def _hmac(key: bytes, message: str) -> bytes:
     return hmac.new(key, message.encode("utf-8"), hashlib.sha256).digest()

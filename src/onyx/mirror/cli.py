@@ -102,7 +102,7 @@ def _open_storage(data_dir: Path | None):
     return app_storage.Storage(None if data_dir == app_storage.default_data_dir() else data_dir)
 
 
-# -- subcommands -----------------------------------------------------------------------------------------
+# subcommands
 
 def cmd_status(args, secrets, data_dir) -> int:
     path = mirror_config.path_for(data_dir)
